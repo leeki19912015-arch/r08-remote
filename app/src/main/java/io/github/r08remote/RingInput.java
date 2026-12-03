@@ -22,6 +22,8 @@ final class RingInput {
     static final int FAST_WINDOW_MS = 240;
     static final int BALANCED_WINDOW_MS = 320;
     static final int RELAXED_WINDOW_MS = 420;
+    static final int SLOW_WINDOW_MS = 550;
+    static final int EXTRA_SLOW_WINDOW_MS = 700;
 
     // Logging and recognition both run on the app's main thread.
     private static final SimpleDateFormat LOG_TIME = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());

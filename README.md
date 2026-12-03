@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.7.5/R08-Remote-v0.7.5-EN.apk) · [Korean APK](../../releases/download/v0.7.5/R08-Remote-v0.7.5-KO.apk)
+[English APK](../../releases/download/v0.7.6/R08-Remote-v0.7.6-EN.apk) · [Korean APK](../../releases/download/v0.7.6/R08-Remote-v0.7.6-KO.apk)
 
-Version **0.7.5** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.7.6** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -21,7 +21,7 @@ Version **0.7.5** requires **Android 8.0 or later**. The two APKs use the same a
 
 - **Triple tap** opens the installed-app picker by default. Swipe up or down to move, tap once to open the selected app, and tap twice to close the picker.
 - In **Gestures → Set up screen controls**, swipe up and down become screen drags, single tap taps the center, and double tap goes back. You can assign each gesture separately.
-- **Multi-gesture timing** sets the gap allowed between consecutive inputs. The default is 320 ms, with 240 ms and 420 ms options. The recognizer waits for more input when a longer gesture is assigned.
+- **Multi-gesture timing** sets the gap allowed between consecutive inputs. The default is 320 ms, with 240 ms, 420 ms, 550 ms and 700 ms options. Longer intervals can delay single or double gestures while waiting for another assigned input. The recognizer waits for more input when a longer gesture is assigned.
 - To use **GPT Live**, sign in to the official ChatGPT Android app and allow its microphone access. Tap **GPT Live** in R08 Remote to test. Availability depends on the installed ChatGPT version.
 
 ## Troubleshooting

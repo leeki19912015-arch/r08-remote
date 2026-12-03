@@ -728,12 +728,15 @@ public final class MainActivity extends Activity {
         return switch (value) {
             case RingInput.FAST_WINDOW_MS -> tr("빠르게", "Fast");
             case RingInput.RELAXED_WINDOW_MS -> tr("여유 있게", "Relaxed");
+            case RingInput.SLOW_WINDOW_MS -> tr("느리게", "Slow");
+            case RingInput.EXTRA_SLOW_WINDOW_MS -> tr("매우 느리게", "Very slow");
             default -> tr("보통", "Balanced");
         };
     }
 
     private void pickGestureTiming() {
-        int[] values = {RingInput.FAST_WINDOW_MS, RingInput.BALANCED_WINDOW_MS, RingInput.RELAXED_WINDOW_MS};
+        int[] values = {RingInput.FAST_WINDOW_MS, RingInput.BALANCED_WINDOW_MS,
+                RingInput.RELAXED_WINDOW_MS, RingInput.SLOW_WINDOW_MS, RingInput.EXTRA_SLOW_WINDOW_MS};
         String[] labels = new String[values.length];
         int selected = 1;
         for (int index = 0; index < values.length; index++) {
