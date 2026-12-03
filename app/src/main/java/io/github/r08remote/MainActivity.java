@@ -73,10 +73,21 @@ public final class MainActivity extends Activity {
     private TextView connectionTitle;
     private Button connectionAction;
     private boolean ringReady;
+    private boolean accessibilitySetupPending;
+    private static final int RECOVER_PERMISSION_REQUEST = 82;
     private boolean ko(){return BuildConfig.KOREAN;}
     private String tr(String korean,String english){return ko()?korean:english;}
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable refresh = new Runnable() { public void run() { updateStatus(); ui.postDelayed(this,1000); } };
+    private final Runnable refresh = new Runnable() {
+        public void run() {
+            if (accessibilitySetupPending && RingService.active != null) {
+                accessibilitySetupPending = false;
+                recoverAfterAccessibility();
+            }
+            updateStatus();
+            ui.postDelayed(this, 1000);
+        }
+    };
     private final android.hardware.input.InputManager.InputDeviceListener devices = new android.hardware.input.InputManager.InputDeviceListener() {
         public void onInputDeviceAdded(int id) { deviceChanged(id); }
         public void onInputDeviceRemoved(int id) { deviceChanged(id); }
@@ -131,6 +142,7 @@ public final class MainActivity extends Activity {
         palette();
         if (state != null) {
             diagnostics = state.getBoolean("diagnostics");
+            accessibilitySetupPending = state.getBoolean("accessibility_setup_pending");
             tab = state.getInt("tab");
             int[] savedOffsets = state.getIntArray("scroll_offsets");
             if (savedOffsets != null && savedOffsets.length == scrollOffsets.length) {
@@ -143,6 +155,7 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         rememberScroll();
         state.putBoolean("diagnostics", diagnostics);
+        state.putBoolean("accessibility_setup_pending", accessibilitySetupPending);
         state.putInt("tab", tab);
         state.putIntArray("scroll_offsets", scrollOffsets);
         super.onSaveInstanceState(state);
@@ -386,7 +399,7 @@ public final class MainActivity extends Activity {
             else service.openAppMenu();
         });
         button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
-        for (String action : List.of(RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE)) {
+        for (String action : List.of(RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE)) {
             button(quick, ActionLabels.label(this, action), () -> {
                 RingService service = RingService.active;
                 if (service == null) accessibilityGuide();
@@ -401,8 +414,8 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
         gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
-        String[] guardModes = {tr("꺼짐", "Off"), tr("화면 꺼짐", "Screen off"), tr("항상", "Always")};
-        gestureRow(controls, tr("반지 전용 조작", "Ring-only controls"),
+        String[] guardModes = {tr("사용 안 함", "Off"), tr("화면 꺼짐 시", "Screen off"), tr("항상", "Always")};
+        gestureRow(controls, tr("기본 음악 조작 차단", "Block default music controls"),
                 guardModes[settings.mediaGuardMode()], this::pickScreenOffGuard);
 
         LinearLayout appearance = card();
@@ -412,8 +425,8 @@ public final class MainActivity extends Activity {
     }
 
     private void pickScreenOffGuard() {
-        String[] labels = {tr("꺼짐", "Off"), tr("화면 꺼짐만", "Screen-off only"), tr("항상", "Always")};
-        new AlertDialog.Builder(this).setTitle(tr("반지 전용 조작", "Ring-only controls"))
+        String[] labels = {tr("사용 안 함", "Off"), tr("화면이 꺼져 있을 때만", "Only when screen is off"), tr("항상", "Always")};
+        new AlertDialog.Builder(this).setTitle(tr("기본 음악 조작 차단", "Block default music controls"))
                 .setSingleChoiceItems(labels, settings.mediaGuardMode(), (dialog, index) -> {
                     dialog.dismiss();
                     if (index == 2) {
@@ -514,6 +527,7 @@ public final class MainActivity extends Activity {
         TextView hint = text(body, tr("접근성에서 R08을 켜세요.", "Enable R08 in Accessibility."), MUTED);
         hint.setTextSize(14);
         guideButton(body, tr("접근성 열기", "Open accessibility"), true, () -> {
+            accessibilitySetupPending = true;
             dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
@@ -522,11 +536,16 @@ public final class MainActivity extends Activity {
         restricted.setTextSize(13);
         restricted.setPadding(0, dp(16), 0, dp(2));
         guideButton(body, tr("앱 정보", "App info"), true, () -> {
+            accessibilitySetupPending = true;
             dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + getPackageName())));
         });
-        guideButton(body, tr("닫기", "Close"), false, dialog::dismiss);
+        guideButton(body, tr("닫기", "Close"), false, () -> {
+            accessibilitySetupPending = false;
+            dialog.dismiss();
+            recoverAfterAccessibility();
+        });
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -602,6 +621,20 @@ public final class MainActivity extends Activity {
         for(int id:InputDevice.getDeviceIds()){InputDevice dev=InputDevice.getDevice(id);if(dev!=null)out.append(dev.getName()).append(" #").append(id).append(settings.matches(dev)?" [R08]":"").append(" / 0x").append(Integer.toHexString(dev.getSources())).append('\n');}
         new AlertDialog.Builder(this).setTitle("HID").setMessage(out.toString()).setPositiveButton(Lang.text("닫기","Close"),null).show();
     }
+    private void recoverAfterAccessibility() {
+        RingService service = RingService.active;
+        if (service != null) {
+            service.refreshFilter();
+            service.refreshMediaGuard();
+        }
+        if (!RingHealthRuntime.hasPermissions(this)) {
+            requestPermissions(RingHealthRuntime.permissions(), RECOVER_PERMISSION_REQUEST);
+            return;
+        }
+        RingHealthRuntime.recoverConnection(this);
+        updateStatus();
+    }
+
     private void reconnectRing() {
         if (!RingHealthRuntime.hasPermissions(this)) {
             requestPermissions(RingHealthRuntime.permissions(), 81);
@@ -614,6 +647,7 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == 81 && RingHealthRuntime.hasPermissions(this)) reconnectRing();
+        else if (requestCode == RECOVER_PERMISSION_REQUEST && RingHealthRuntime.hasPermissions(this)) recoverAfterAccessibility();
     }
 
     private void renderDiagnostics() {
@@ -935,7 +969,7 @@ public final class MainActivity extends Activity {
         }
         Collections.addAll(actions, RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN,
                 RemoteSettings.CLICK_CENTER, RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE,
-                RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE);
+                RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE);
         List<String> labels = new ArrayList<>();
         for (String action : actions) {
             labels.add(ActionLabels.label(this, action));

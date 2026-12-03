@@ -108,7 +108,7 @@ final class RingHealthRuntime {
 
     static void serviceActive(Context context, boolean active) {
         service = active;
-        if (active) start(context);
+        if (active) recoverConnection(context);
         else maybeIdle();
     }
 
@@ -135,6 +135,13 @@ final class RingHealthRuntime {
     private static void maybeIdle() {
         MAIN.removeCallbacks(idle);
         if (!service && uiOwners == 0 && !alarmActive && !busy(current)) MAIN.postDelayed(idle, 3_000L);
+    }
+
+    /** Restore a missing or paused connection without interrupting a healthy GATT session. */
+    static void recoverConnection(Context context) {
+        if (!start(context)) return;
+        backend.resumeConnectionAttempts();
+        backend.resumePeriodicSync();
     }
 
     static void reconnect(Context context) {
