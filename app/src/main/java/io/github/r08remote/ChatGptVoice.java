@@ -66,6 +66,11 @@ final class ChatGptVoice {
         if (resolved != null && canLaunch(context, resolved.activityInfo)) {
             routes.add(new Route(voiceLink, Lang.text("음성 링크","Voice link")));
         }
+        Intent assistant = new Intent(Intent.ACTION_ASSIST).setPackage(PACKAGE);
+        ResolveInfo assist = packages.resolveActivity(assistant, PackageManager.MATCH_DEFAULT_ONLY);
+        if (assist != null && canLaunch(context, assist.activityInfo)) {
+            routes.add(new Route(assistant, Lang.text("음성 어시스턴트", "Voice assistant")));
+        }
         return routes;
     }
 

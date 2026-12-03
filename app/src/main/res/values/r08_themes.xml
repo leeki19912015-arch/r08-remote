@@ -1,0 +1,18 @@
+<resources>
+    <style name="R08LightTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F5F5F6</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:colorAccent">#16664E</item>
+        <item name="android:windowBackground">#F5F5F6</item>
+    </style>
+    <style name="R08DarkTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#101113</item>
+        <item name="android:navigationBarColor">#202124</item>
+        <item name="android:colorAccent">#C4F4E0</item>
+        <item name="android:windowBackground">#101113</item>
+    </style>
+</resources>

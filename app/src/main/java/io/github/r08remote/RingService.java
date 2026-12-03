@@ -49,6 +49,8 @@ public final class RingService extends AccessibilityService {
     private static final int MAX_QUEUED_TOUCHES = 3;
     private final ArrayDeque<String> touches = new ArrayDeque<>();
     private boolean touchRunning;
+    private final ArrayDeque<String> pendingActions = new ArrayDeque<>();
+    private final Runnable dispatchActions = this::dispatchPendingActions;
     private final Runnable menuTimeout = this::closeMenu;
     private WindowManager windows;
     private LinearLayout overlay;
@@ -82,8 +84,12 @@ public final class RingService extends AccessibilityService {
         }
     };
     private void deviceChanged(int id,String kind){
-        if(id==lastDeviceId){resetInput();lastDeviceId=Integer.MIN_VALUE;}
         InputDevice device=InputDevice.getDevice(id);
+        if (id == lastDeviceId && ("removed".equals(kind) || settings == null
+                || !settings.matches(device))) {
+            resetInput();
+            lastDeviceId = Integer.MIN_VALUE;
+        }
         if(device!=null&&settings!=null&&settings.matches(device)){RingInput.note("HID "+kind+": "+device.getName());refreshFilter();}
     }
     void refreshFilter(){
@@ -126,6 +132,7 @@ public final class RingService extends AccessibilityService {
         if (restricted && !restrictedInput) {
             recognizer.reset();
             touches.clear();
+            clearPendingActions();
             closeMenu();
         }
         restrictedInput = restricted;
@@ -167,12 +174,14 @@ public final class RingService extends AccessibilityService {
         } else {
             recognizer.reset();
             touches.clear();
+            clearPendingActions();
             closeMenu();
         }
     }
 
     void resetInput() {
         touches.clear();
+        clearPendingActions();
         recognizer.reset();
         wakeRecognizer.reset();
         closeMenu();
@@ -295,7 +304,8 @@ public final class RingService extends AccessibilityService {
         LinearLayout frame = new LinearLayout(this);
         frame.setOrientation(LinearLayout.VERTICAL);
         android.graphics.drawable.GradientDrawable panel = new android.graphics.drawable.GradientDrawable();
-        panel.setColor(0xff171d1a);
+        boolean dark = settings.darkTheme();
+        panel.setColor(dark ? 0xff202124 : 0xffffffff);
         panel.setCornerRadius(dp(28));
         frame.setBackground(panel);
         frame.setClipToOutline(true);
@@ -308,14 +318,14 @@ public final class RingService extends AccessibilityService {
         TextView title = new TextView(this);
         title.setText(titleText);
         title.setTextSize(22);
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(dark ? Color.WHITE : 0xff18181b);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         frame.addView(title);
 
         TextView hint = new TextView(this);
         hint.setText(Lang.text("스와이프로 이동 · 한 번 탭해 실행 · 두 번 탭해 닫기",
                 "Swipe to move · Tap to open · Double tap to close"));
-        hint.setTextColor(0xffaabbb2);
+        hint.setTextColor(dark ? 0xffa1a1aa : 0xff52525b);
         hint.setPadding(0, dp(4), 0, dp(12));
         frame.addView(hint);
 
@@ -354,6 +364,8 @@ public final class RingService extends AccessibilityService {
         Button close = new Button(this);
         close.setText(Lang.text("닫기","Close"));
         close.setStateListAnimator(null);
+        close.setBackgroundTintList(android.content.res.ColorStateList.valueOf(dark ? 0xff38393d : 0xffe4e4e7));
+        close.setTextColor(dark ? Color.WHITE : 0xff18181b);
         close.setOnClickListener(view -> closeMenu());
         frame.addView(close);
 
@@ -373,14 +385,17 @@ public final class RingService extends AccessibilityService {
             touches.clear();
             selected = 0;
             moveSelection(0);
-        } catch (WindowManager.BadTokenException exception) {
+        } catch (WindowManager.BadTokenException | SecurityException | IllegalStateException exception) {
             menuButtons.clear();
             menuActions = null;
+            RingInput.note(Lang.text("목록 열기 실패: ", "Menu open failed: ") + exception);
             toast(Lang.text("동작 목록을 열 수 없습니다.","Cannot open action list."));
         }
     }
 
     private void moveSelection(int direction) {
+        if (menuButtons.isEmpty()) return;
+        boolean dark = settings.darkTheme();
         selected = Math.floorMod(selected + direction, menuButtons.size());
         for (int index = 0; index < menuButtons.size(); index++) {
             Button row = menuButtons.get(index);
@@ -393,9 +408,9 @@ public final class RingService extends AccessibilityService {
             row.setText((current ? "▶  " : "") + row.getContentDescription());
             android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
             shape.setCornerRadius(dp(16));
-            shape.setColor(current ? 0xffb5e4d0 : 0xff252e29);
+            shape.setColor(current ? (dark ? 0xffc4f4e0 : 0xffd9eee5) : (dark ? 0xff303134 : 0xfff4f4f5));
             row.setBackground(shape);
-            row.setTextColor(current ? 0xff102b22 : 0xfff1f5f2);
+            row.setTextColor(current ? 0xff102b22 : (dark ? 0xfff4f4f5 : 0xff18181b));
         }
         ScrollView scroll = menuScroll;
         Button row = menuButtons.get(selected);
@@ -443,12 +458,39 @@ public final class RingService extends AccessibilityService {
 
     void runAction(String action) {
         if (!canAct()) { toast(Lang.text("잠금을 먼저 해제하세요.","Unlock your phone first.")); return; }
-        if (!RemoteSettings.NONE.equals(action) && !isTouchAction(action)) {
-            touches.clear();
+        if (RemoteSettings.NONE.equals(action)) return;
+        if (isTouchAction(action)) {
+            queueTouch(action);
+            return;
         }
+        // Execute outside the HID callback and never overlap an injected drag with a launch/menu.
+        touches.clear();
+        if (pendingActions.size() >= MAX_QUEUED_TOUCHES) pendingActions.removeFirst();
+        pendingActions.addLast(action);
+        handler.removeCallbacks(dispatchActions);
+        handler.post(dispatchActions);
+    }
+
+    private void clearPendingActions() {
+        handler.removeCallbacks(dispatchActions);
+        pendingActions.clear();
+    }
+
+    private void dispatchPendingActions() {
+        if (!canAct() || MainActivity.diagnosticsActive) {
+            clearPendingActions();
+            return;
+        }
+        if (touchRunning || pendingActions.isEmpty()) return;
+        String action = pendingActions.removeFirst();
+        RingInput.note(Lang.text("동작 실행: ", "Executing action: ") + ActionLabels.label(this, action));
+        executeAction(action);
+        if (!pendingActions.isEmpty()) handler.post(dispatchActions);
+        else dispatchNextTouch();
+    }
+
+    private void executeAction(String action) {
         switch (action) {
-            case RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN, RemoteSettings.CLICK_CENTER -> queueTouch(action);
-            case RemoteSettings.NONE -> { }
             case RemoteSettings.MENU -> openMenu();
             case RemoteSettings.APP_MENU -> openAppMenu();
             case RemoteSettings.HOME -> global(GLOBAL_ACTION_HOME);
@@ -479,7 +521,7 @@ public final class RingService extends AccessibilityService {
     }
 
     private void dispatchNextTouch() {
-        if (touchRunning || touches.isEmpty()) return;
+        if (touchRunning || !pendingActions.isEmpty() || touches.isEmpty()) return;
         if (!canAct() || MainActivity.diagnosticsActive || overlay != null) {
             touches.clear();
             return;
@@ -512,13 +554,15 @@ public final class RingService extends AccessibilityService {
             @Override
             public void onCompleted(GestureDescription completedGesture) {
                 touchRunning = false;
-                dispatchNextTouch();
+                if (!pendingActions.isEmpty()) handler.post(dispatchActions);
+                else dispatchNextTouch();
             }
 
             @Override
             public void onCancelled(GestureDescription cancelledGesture) {
                 touchRunning = false;
                 touches.clear();
+                if (!pendingActions.isEmpty()) handler.post(dispatchActions);
             }
         }, handler);
         if (!touchRunning) {
@@ -530,6 +574,7 @@ public final class RingService extends AccessibilityService {
 
     private void global(int action) {
         if (!performGlobalAction(action)) {
+            RingInput.note(Lang.text("시스템 동작 실패: ", "Global action failed: ") + action);
             toast(Lang.text("시스템 동작을 실행할 수 없습니다.","System action failed."));
         }
     }
@@ -539,8 +584,8 @@ public final class RingService extends AccessibilityService {
             try {
                 startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 return true;
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-                // The app or assistant may no longer be available.
+            } catch (ActivityNotFoundException | SecurityException exception) {
+                RingInput.note(Lang.text("앱 실행 실패: ", "App launch failed: ") + exception);
             }
         }
         return false;

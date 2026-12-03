@@ -48,8 +48,10 @@ final class RemoteSettings {
     }
 
     private final SharedPreferences preferences;
+    private final int contextUiMode;
 
     RemoteSettings(Context context) {
+        contextUiMode = context.getResources().getConfiguration().uiMode;
         preferences = context.getSharedPreferences("remote", Context.MODE_PRIVATE);
     }
 
@@ -91,6 +93,16 @@ final class RemoteSettings {
             return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));
         }
         return actions;
+    }
+
+    boolean darkTheme() {
+        boolean systemDark = (contextUiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        return preferences.getBoolean("dark_theme", systemDark);
+    }
+
+    void setDarkTheme(boolean dark) {
+        preferences.edit().putBoolean("dark_theme", dark).apply();
     }
 
     int gestureWindow() {

@@ -239,6 +239,8 @@ final class RingInput {
     private void emit(RemoteSettings.Gesture gesture) {
         if (enabled.test(gesture)) {
             callback.accept(gesture);
+        } else {
+            note(Lang.text("할당되지 않은 제스처: ", "Unassigned gesture: ") + gesture.label);
         }
     }
 

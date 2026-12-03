@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">R08 리모컨</string>
+    <string name="app_name">R08</string>
     <string name="service_description">선택한 R08 반지의 키 입력으로 동작 목록을 조작하고 홈·뒤로 가기를 실행합니다.</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>

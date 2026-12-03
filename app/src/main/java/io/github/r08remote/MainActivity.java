@@ -40,16 +40,15 @@ public final class MainActivity extends Activity {
     private boolean dark;
 
     private void palette() {
-        dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        INK = dark ? 0xffeef7f3 : 0xff142820;
-        MUTED = dark ? 0xffb0c6ba : 0xff456057;
-        ACCENT = dark ? 0xffa4e8cb : 0xff0e6349;
-        ON_ACCENT = dark ? 0xff0c3024 : Color.WHITE;
-        SURFACE = dark ? 0xff1a2823 : Color.WHITE;
-        BG = dark ? 0xff101b17 : 0xfff0f5f2;
-        LINE = dark ? 0xff344c40 : 0xffd5e2da;
-        TINT = dark ? 0xff223d32 : 0xffe0f1e8;
+        dark = settings.darkTheme();
+        INK = dark ? 0xfff4f4f5 : 0xff18181b;
+        MUTED = dark ? 0xffa1a1aa : 0xff52525b;
+        ACCENT = dark ? 0xffc4f4e0 : 0xff16664e;
+        ON_ACCENT = dark ? 0xff10231b : Color.WHITE;
+        SURFACE = dark ? 0xff202124 : Color.WHITE;
+        BG = dark ? 0xff101113 : 0xfff5f5f6;
+        LINE = dark ? 0xff38393d : 0xffe4e4e7;
+        TINT = dark ? 0xff282c2b : 0xffedf5f1;
     }
     private static final int DIAGNOSTICS_TAB = 3;
     private int tab;
@@ -122,9 +121,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
+        settings = new RemoteSettings(this);
+        setTheme(settings.darkTheme() ? R.style.R08DarkTheme : R.style.R08LightTheme);
         super.onCreate(state);
         palette();
-        settings = new RemoteSettings(this);
         if (state != null) {
             diagnostics = state.getBoolean("diagnostics");
             tab = state.getInt("tab");
@@ -346,7 +346,7 @@ public final class MainActivity extends Activity {
         android.widget.ImageView mark = new android.widget.ImageView(this);
         mark.setImageResource(R.drawable.ic_r08);
         mark.setClipToOutline(true);
-        mark.setBackground(round(0xff14362c, 16));
+        mark.setBackground(round(0xff17191b, 16));
         hero.addView(mark, dp(52), dp(52));
         LinearLayout identity = new LinearLayout(this);
         identity.setOrientation(LinearLayout.VERTICAL);
@@ -385,6 +385,25 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
         gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
+
+        LinearLayout appearance = card();
+        heading(appearance, tr("화면 설정", "Appearance"), 19);
+        gestureRow(appearance, tr("테마", "Theme"),
+                dark ? tr("다크", "Dark") : tr("라이트", "Light"), this::pickTheme);
+    }
+
+    private void pickTheme() {
+        String[] choices = {tr("라이트", "Light"), tr("다크", "Dark")};
+        new AlertDialog.Builder(this).setTitle(tr("테마", "Theme"))
+                .setSingleChoiceItems(choices, dark ? 1 : 0, (dialog, index) -> {
+                    boolean selectedDark = index == 1;
+                    dialog.dismiss();
+                    if (selectedDark != dark) {
+                        settings.setDarkTheme(selectedDark);
+                        if (RingService.active != null) RingService.active.resetInput();
+                        recreate();
+                    }
+                }).setNegativeButton(tr("취소", "Cancel"), null).show();
     }
 
     private void renderGestureSettings() {
@@ -446,7 +465,7 @@ public final class MainActivity extends Activity {
 
     private void accessibilityGuide(){
         new AlertDialog.Builder(this).setTitle(tr("접근성 활성화","Enable accessibility"))
-        .setMessage(tr("1. 접근성 → 설치된 앱 → R08 리모컨을 선택하세요.\n\n2. 제한된 설정 메시지가 나오면 설정 → 애플리케이션 → R08 리모컨 → 우측 상단 ⋮ → 제한된 설정 허용을 누르세요. 필요 시 인증하세요.\n\n3. 접근성으로 돌아와 R08 리모컨을 켜세요.\n\n메뉴 이름은 Android 버전에 따라 다를 수 있습니다.","1. Open Accessibility → Installed apps → R08 Remote.\n\n2. If Android blocks the setting, open Settings → Apps → R08 Remote → top-right ⋮ → Allow restricted settings. Authenticate if prompted.\n\n3. Return to Accessibility and enable R08 Remote.\n\nMenu names may vary by device."))
+        .setMessage(tr("1. 접근성 → 설치된 앱 → R08을 선택하세요.\n\n2. 제한된 설정 메시지가 나오면 설정 → 애플리케이션 → R08 → 우측 상단 ⋮ → 제한된 설정 허용을 누르세요. 필요 시 인증하세요.\n\n3. 접근성으로 돌아와 R08을 켜세요.\n\n메뉴 이름은 Android 버전에 따라 다를 수 있습니다.","1. Open Accessibility → Installed apps → R08.\n\n2. If Android blocks the setting, open Settings → Apps → R08 → top-right ⋮ → Allow restricted settings. Authenticate if prompted.\n\n3. Return to Accessibility and enable R08.\n\nMenu names may vary by device."))
         .setPositiveButton(tr("접근성 열기","Accessibility"),(a,b)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
         .setNeutralButton(tr("앱 정보","App info"),(a,b)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
         .setNegativeButton(tr("닫기","Close"),null).show();
