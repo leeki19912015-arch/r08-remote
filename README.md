@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.7.8/R08-Remote-v0.7.8-EN.apk) · [Korean APK](../../releases/download/v0.7.8/R08-Remote-v0.7.8-KO.apk)
+[English APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-EN.apk) · [Korean APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-KO.apk)
 
-Version **0.7.8** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.8.0** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -23,7 +23,9 @@ Version **0.7.8** requires **Android 8.0 or later**. The two APKs use the same a
 
 - **Triple tap** opens the installed-app picker by default. Swipe up or down to move, tap once to open the selected app, and tap twice to close the picker.
 - In **Gestures → Set up screen controls**, swipe up and down become screen drags, single tap taps the center, and double tap goes back. You can assign each gesture separately.
-- **Multi-gesture timing** sets the gap allowed between consecutive inputs. The default is 320 ms, with 160 ms, 240 ms, 420 ms, 550 ms and 700 ms options. Longer intervals can delay single or double gestures while waiting for another assigned input. The recognizer waits for more input when a longer gesture is assigned.
+- Configure ten gestures: swipe up/down, one to four taps, one tap + up/down, and two taps + up/down. Plain swipes no longer wait for a second or third swipe. A matching configured tap+swipe shortcut consumes the pending taps and swipe as one action. Unassigned shortcuts do not consume ordinary gestures.
+- **Tap sequence timing** sets the gap between taps or between a tap and its following swipe. The default is 320 ms, with 160, 240, 420, 550 and 700 ms options. A tap waits only when an assigned longer sequence could follow; a matching combination or the longest tap sequence resolves immediately.
+- On upgrade, old double-swipe bindings migrate to one tap + swipe; triple-swipe bindings migrate to two taps + swipe in the same direction. Existing tap and single-swipe bindings, including the triple-tap app picker, are preserved. New shortcuts otherwise start unassigned.
 - To use **GPT Live**, sign in to the official ChatGPT Android app and allow its microphone access. Tap **GPT Live** in R08 to test. Availability depends on the installed ChatGPT version.
 
 ## Troubleshooting
@@ -41,7 +43,7 @@ Accessibility receives the selected ring’s key events and executes assigned na
 Use JDK 17, Android SDK 35 and Build Tools 34.0.0.
 
 ```sh
-./gradlew :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+./gradlew :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
 ```
 
 APK output is in `app/build/outputs/apk/{korean,english}/debug/`.

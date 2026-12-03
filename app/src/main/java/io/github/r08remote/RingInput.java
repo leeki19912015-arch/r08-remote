@@ -50,13 +50,8 @@ final class RingInput {
     private final Consumer<RemoteSettings.Gesture> callback;
     private final Predicate<RemoteSettings.Gesture> enabled;
     private final IntSupplier window;
-    private final Runnable finishTaps = this::flushTaps;
-    private final Runnable finishSwipes = this::flushSwipes;
-    private int taps;
-    private long lastTapTime;
-    private RemoteSettings.Gesture swipe;
-    private int swipes;
-    private long lastSwipeTime;
+    private final GestureSequence sequence;
+    private final Runnable finishTaps = this::flushSequence;
     private long lastDown = -1;
     private int lastCode = -1;
 
@@ -66,6 +61,7 @@ final class RingInput {
         this.callback = callback;
         this.enabled = enabled;
         this.window = window;
+        sequence = new GestureSequence(enabled, this::emit);
     }
 
     static void note(String message) {
@@ -81,10 +77,7 @@ final class RingInput {
     }
 
     boolean hasPendingInput() {
-        long now = SystemClock.uptimeMillis();
-        int interval = window.getAsInt();
-        return (taps > 0 && now - lastTapTime < interval)
-                || (swipes > 0 && now - lastSwipeTime < interval);
+        return sequence.hasPending();
     }
 
     static boolean supports(int keyCode) {
@@ -160,84 +153,24 @@ final class RingInput {
         if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0 || samePress) {
             return;
         }
-        if (gesture == TAP) {
-            acceptTap(event);
-        } else {
-            acceptSwipe(event, gesture);
-        }
-    }
-
-    private void acceptTap(KeyEvent event) {
-        flushSwipes();
-        int interval = window.getAsInt();
-        if (taps > 0 && event.getEventTime() - lastTapTime >= interval) {
-            flushTaps();
-        }
         lastDown = event.getDownTime();
         lastCode = event.getKeyCode();
-        lastTapTime = event.getEventTime();
-        taps++;
         handler.removeCallbacks(finishTaps);
-        if ((taps < 3 && enabled.test(TRIPLE)) || (taps == 1 && enabled.test(DOUBLE))) {
-            handler.postAtTime(finishTaps, lastTapTime + interval);
-        } else {
-            flushTaps();
+        sequence.accept(gesture, event.getEventTime(), window.getAsInt());
+        if (sequence.hasPending()) {
+            handler.postAtTime(finishTaps, sequence.deadline());
         }
     }
 
-    private void acceptSwipe(KeyEvent event, RemoteSettings.Gesture direction) {
-        flushTaps();
-        if (swipes > 0 && (swipe != direction || event.getEventTime() - lastSwipeTime >= window.getAsInt())) {
-            flushSwipes();
-        }
-        lastDown = event.getDownTime();
-        lastCode = event.getKeyCode();
-        swipe = direction;
-        lastSwipeTime = event.getEventTime();
-        swipes++;
-        RemoteSettings.Gesture twice = direction == UP ? UP_DOUBLE : DOWN_DOUBLE;
-        RemoteSettings.Gesture thrice = direction == UP ? UP_TRIPLE : DOWN_TRIPLE;
-        if ((swipes < 3 && enabled.test(thrice)) || (swipes == 1 && enabled.test(twice))) {
-            handler.removeCallbacks(finishSwipes);
-            handler.postAtTime(finishSwipes, lastSwipeTime + window.getAsInt());
-        } else {
-            flushSwipes();
-        }
+    private void flushSequence() {
+        sequence.flush();
     }
 
     void reset() {
-        clearTaps();
-        handler.removeCallbacks(finishSwipes);
-        swipes = 0;
-        swipe = null;
+        handler.removeCallbacks(finishTaps);
+        sequence.reset();
         lastDown = -1;
         lastCode = -1;
-    }
-
-    private void clearTaps() {
-        handler.removeCallbacks(finishTaps);
-        taps = 0;
-    }
-
-    private void flushTaps() {
-        int count = taps;
-        clearTaps();
-        if (count > 0) {
-            emit(count == 1 ? TAP : count == 2 ? DOUBLE : TRIPLE);
-        }
-    }
-
-    private void flushSwipes() {
-        handler.removeCallbacks(finishSwipes);
-        int count = swipes;
-        RemoteSettings.Gesture direction = swipe;
-        swipe = null;
-        swipes = 0;
-        if (count > 0) {
-            emit(count == 1 ? direction : direction == UP
-                    ? (count == 2 ? UP_DOUBLE : UP_TRIPLE)
-                    : (count == 2 ? DOWN_DOUBLE : DOWN_TRIPLE));
-        }
     }
 
     private void emit(RemoteSettings.Gesture gesture) {

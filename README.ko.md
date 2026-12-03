@@ -6,9 +6,9 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 
 ## APK 다운로드
 
-[한국어 APK](../../releases/download/v0.7.8/R08-Remote-v0.7.8-KO.apk) · [영어 APK](../../releases/download/v0.7.8/R08-Remote-v0.7.8-EN.apk)
+[한국어 APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-KO.apk) · [영어 APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-EN.apk)
 
-**0.7.8**는 **Android 8.0 이상**에서 설치할 수 있습니다. 두 APK는 앱 ID가 같으므로 원하는 언어 하나만 설치하세요. 디버그 서명 APK이며 기존 앱 위에 설치하려면 서명 키가 같아야 합니다.
+**0.8.0**는 **Android 8.0 이상**에서 설치할 수 있습니다. 두 APK는 앱 ID가 같으므로 원하는 언어 하나만 설치하세요. 디버그 서명 APK이며 기존 앱 위에 설치하려면 서명 키가 같아야 합니다.
 
 ## 반지 연결
 
@@ -23,7 +23,9 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 
 - 기본으로 **세 번 탭**하면 설치된 앱 선택 창이 열립니다. 위아래로 밀어 이동하고, 한 번 탭하면 앱이 열리며, 두 번 탭하면 창이 닫힙니다.
 - **제스처 → 화면 조작 빠른 설정**을 적용하면 위·아래로 밀기는 같은 방향 드래그, 한 번 탭은 화면 가운데 탭, 두 번 탭은 뒤로 가기로 지정됩니다. 각각 따로 변경할 수 있습니다.
-- **다중 입력 간격**은 연속 입력을 한 제스처로 묶는 시간입니다. 기본값은 320ms이고 160ms, 240ms, 420ms, 550ms, 700ms로 변경할 수 있습니다. 간격이 길수록 다음 입력을 기다리는 동안 한 번 또는 두 번 제스처의 실행이 늦어질 수 있습니다. 더 긴 제스처에 동작을 지정하면 다음 입력을 기다립니다.
+- 위·아래 스와이프, 한 번부터 네 번 탭, 한 번 탭 + 위·아래 스와이프, 두 번 탭 + 위·아래 스와이프의 총 10가지 제스처를 지정할 수 있습니다. 단독 스와이프는 추가 스와이프를 기다리지 않습니다. 설정된 탭+스와이프 조합은 하나의 동작으로 실행하며, 미지정 조합은 일반 입력으로 처리합니다.
+- **탭 조합 입력 간격**은 탭 사이 또는 마지막 탭과 스와이프 사이의 허용 시간입니다. 기본 320ms이며 160, 240, 420, 550, 700ms로 변경할 수 있습니다. 더 긴 할당 동작이 가능한 탭만 대기하며 조합 또는 최장 탭이 완성되면 즉시 판정합니다.
+- 업데이트 시 기존 두 번 스와이프 설정은 같은 방향의 한 번 탭+스와이프로, 세 번 스와이프 설정은 두 번 탭+스와이프로 옮깁니다. 기존 탭과 단독 스와이프 설정(세 번 탭 기본 앱 선택 창 포함)은 유지됩니다. 그 외 새 조합은 미지정입니다.
 - **GPT Live**를 쓰려면 공식 ChatGPT 안드로이드 앱에 로그인하고 해당 앱에 마이크 권한을 허용하세요. R08 홈의 **GPT Live**에서 실행할 수 있으며, 설치된 ChatGPT 버전에 따라 동작이 다를 수 있습니다.
 
 ## 문제 해결
@@ -41,7 +43,7 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 JDK 17, Android SDK 35, Build Tools 34.0.0이 필요합니다.
 
 ```sh
-./gradlew :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+./gradlew :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
 ```
 
 APK는 `app/build/outputs/apk/{korean,english}/debug/`에 생성됩니다.

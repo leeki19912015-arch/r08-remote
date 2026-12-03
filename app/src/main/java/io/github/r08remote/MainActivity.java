@@ -429,17 +429,20 @@ public final class MainActivity extends Activity {
         text(setup, tr("스와이프로 화면을 밀고, 탭으로 선택하거나 뒤로 갈 수 있어요.",
                 "Use swipes to drag the screen and taps to select or go back."), MUTED);
         primary(setup, tr("화면 조작 빠른 설정", "Set up screen controls"), this::confirmScreenControls);
-        gestureRow(setup, tr("다중 입력 간격", "Multi-gesture timing"),
+        gestureRow(setup, tr("탭 조합 입력 간격", "Tap sequence timing"),
                 timingLabel(settings.gestureWindow()) + " · " + settings.gestureWindow() + " ms", this::pickGestureTiming);
 
         LinearLayout swipes = card();
         heading(swipes, tr("스와이프", "Swipes"), 19);
         LinearLayout taps = card();
         heading(taps, tr("탭", "Taps"), 19);
+        LinearLayout combos = card();
+        heading(combos, tr("탭 + 스와이프", "Tap + swipe"), 19);
         for (RemoteSettings.Gesture gesture : RemoteSettings.Gesture.values()) {
             LinearLayout group = switch (gesture) {
-                case UP, UP_DOUBLE, UP_TRIPLE, DOWN, DOWN_DOUBLE, DOWN_TRIPLE -> swipes;
-                case TAP, DOUBLE, TRIPLE -> taps;
+                case UP, DOWN -> swipes;
+                case TAP, DOUBLE, TRIPLE, QUADRUPLE -> taps;
+                case TAP_UP, TAP_DOWN, DOUBLE_TAP_UP, DOUBLE_TAP_DOWN -> combos;
             };
             gestureRow(group, gesture.label, ActionLabels.label(this, settings.gesture(gesture)),
                     () -> pickAction(gesture, action -> {
@@ -780,7 +783,7 @@ public final class MainActivity extends Activity {
             labels[index] = timingLabel(values[index]) + " · " + values[index] + " ms";
             if (settings.gestureWindow() == values[index]) selected = index;
         }
-        new AlertDialog.Builder(this).setTitle(tr("다중 입력 간격", "Multi-gesture timing"))
+        new AlertDialog.Builder(this).setTitle(tr("탭 조합 입력 간격", "Tap sequence timing"))
                 .setSingleChoiceItems(labels, selected, (dialog, index) -> {
                     settings.setGestureWindow(values[index]);
                     if (RingService.active != null) RingService.active.resetInput();

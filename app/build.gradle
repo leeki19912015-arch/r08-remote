@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.r08remote'
         minSdk 26
         targetSdk 34
-        versionCode 16
-        versionName '0.7.8'
+        versionCode 17
+        versionName '0.8.0'
     }
 
     buildFeatures { buildConfig true }
@@ -33,3 +33,7 @@ android {
     }
 }
 
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -28,15 +28,16 @@ final class RemoteSettings {
     static final String APP_PREFIX = "app:";
 
     enum Gesture {
-        UP(Lang.text("위로 1회","Swipe up ×1"), NONE),
-        UP_DOUBLE(Lang.text("위로 2회","Swipe up ×2"), NONE),
-        UP_TRIPLE(Lang.text("위로 3회","Swipe up ×3"), NONE),
-        DOWN(Lang.text("아래로 1회","Swipe down ×1"), NONE),
-        DOWN_DOUBLE(Lang.text("아래로 2회","Swipe down ×2"), NONE),
-        DOWN_TRIPLE(Lang.text("아래로 3회","Swipe down ×3"), NONE),
+        UP(Lang.text("위로 스와이프","Swipe up"), NONE),
+        DOWN(Lang.text("아래로 스와이프","Swipe down"), NONE),
         TAP(Lang.text("한 번 탭","Tap ×1"), NONE),
         DOUBLE(Lang.text("두 번 탭","Tap ×2"), NONE),
-        TRIPLE(Lang.text("세 번 탭","Tap ×3"), APP_MENU);
+        TRIPLE(Lang.text("세 번 탭","Tap ×3"), APP_MENU),
+        QUADRUPLE(Lang.text("네 번 탭","Tap ×4"), NONE),
+        TAP_UP(Lang.text("한 번 탭 + 위로","Tap ×1 + swipe up"), NONE),
+        TAP_DOWN(Lang.text("한 번 탭 + 아래로","Tap ×1 + swipe down"), NONE),
+        DOUBLE_TAP_UP(Lang.text("두 번 탭 + 위로","Tap ×2 + swipe up"), NONE),
+        DOUBLE_TAP_DOWN(Lang.text("두 번 탭 + 아래로","Tap ×2 + swipe down"), NONE);
 
         final String label;
         final String defaultAction;
@@ -53,6 +54,22 @@ final class RemoteSettings {
     RemoteSettings(Context context) {
         contextUiMode = context.getResources().getConfiguration().uiMode;
         preferences = context.getSharedPreferences("remote", Context.MODE_PRIVATE);
+        migrateSwipeBindings();
+    }
+
+    private void migrateSwipeBindings() {
+        SharedPreferences.Editor edit = preferences.edit();
+        migrateBinding(edit, "UP_DOUBLE", Gesture.TAP_UP);
+        migrateBinding(edit, "DOWN_DOUBLE", Gesture.TAP_DOWN);
+        migrateBinding(edit, "UP_TRIPLE", Gesture.DOUBLE_TAP_UP);
+        migrateBinding(edit, "DOWN_TRIPLE", Gesture.DOUBLE_TAP_DOWN);
+        edit.apply();
+    }
+
+    private void migrateBinding(SharedPreferences.Editor edit, String previous, Gesture replacement) {
+        if (!preferences.contains(replacement.name()) && preferences.contains(previous)) {
+            edit.putString(replacement.name(), preferences.getString(previous, NONE));
+        }
     }
 
     String gesture(Gesture gesture) {
@@ -63,10 +80,7 @@ final class RemoteSettings {
     }
 
     boolean matchesDiagnosticGesture(Gesture gesture) {
-        return switch (gesture) {
-            case UP, DOWN, TAP -> true;
-            default -> !NONE.equals(gesture(gesture));
-        };
+        return true; // Diagnostics recognizes all ten gestures, even if unassigned.
     }
 
     void setGesture(Gesture gesture, String action) {

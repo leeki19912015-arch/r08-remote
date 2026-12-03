@@ -22,7 +22,7 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;34.0.0
           log-accepted-android-sdk-licenses: false
-      - run: ./gradlew :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+      - run: ./gradlew :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
       - uses: actions/upload-artifact@v4
         with:
           name: r08-remote-korean
