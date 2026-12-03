@@ -1,0 +1,512 @@
+package io.github.r08remote;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.app.KeyguardManager;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class RingService extends AccessibilityService {
+    static RingService active;
+    private RemoteSettings settings;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final RingInput recognizer = new RingInput(handler, this::onGesture, this::gestureEnabled,
+            () -> settings.gestureWindow());
+    private static final int MAX_QUEUED_TOUCHES = 3;
+    private final ArrayDeque<String> touches = new ArrayDeque<>();
+    private boolean touchRunning;
+    private final Runnable menuTimeout = this::closeMenu;
+    private WindowManager windows;
+    private LinearLayout overlay;
+    private ScrollView menuScroll;
+    private List<String> menuActions;
+    private final List<Button> menuButtons = new ArrayList<>();
+    private int selected;
+    private int lastDeviceId = Integer.MIN_VALUE;
+    private long pendingUntil;
+    private boolean restrictedInput;
+    private final Runnable awaitUnlock = new Runnable() {
+        @Override public void run() {
+            if (pendingUntil == 0 || SystemClock.elapsedRealtime() >= pendingUntil) {
+                pendingUntil = 0;
+                return;
+            }
+            if (canAct()) {
+                pendingUntil = 0;
+                recognizer.reset();
+                openAppMenu();
+            } else {
+                handler.postDelayed(this, 300);
+            }
+        }
+    };
+
+    private final android.hardware.input.InputManager.InputDeviceListener inputDevices=new android.hardware.input.InputManager.InputDeviceListener(){
+        public void onInputDeviceAdded(int id){deviceChanged(id,"added");}
+        public void onInputDeviceRemoved(int id){deviceChanged(id,"removed");}
+        public void onInputDeviceChanged(int id){deviceChanged(id,"changed");}
+    };
+    private boolean watching;
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            cancelWakeMenu();
+            resetInput();
+            restrictedInput = true;
+        }
+    };
+    private void deviceChanged(int id,String kind){
+        if(id==lastDeviceId){resetInput();lastDeviceId=Integer.MIN_VALUE;}
+        InputDevice device=InputDevice.getDevice(id);
+        if(device!=null&&settings!=null&&settings.matches(device)){RingInput.note("HID "+kind+": "+device.getName());refreshFilter();}
+    }
+    void refreshFilter(){
+        android.accessibilityservice.AccessibilityServiceInfo info=getServiceInfo();
+        if(info!=null){info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;setServiceInfo(info);RingInput.note("Key filter: "+((info.flags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS)!=0)+" / capability: "+((info.getCapabilities()&android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS)!=0));}
+    }
+    @Override
+    protected void onServiceConnected() {
+        settings = new RemoteSettings(this);
+        windows = getSystemService(WindowManager.class);
+        active = this;
+        refreshFilter();
+        if (!watching) {
+            getSystemService(android.hardware.input.InputManager.class)
+                    .registerInputDeviceListener(inputDevices, handler);
+            registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+            watching = true;
+        }
+        RingInput.note(Lang.text("접근성 서비스 연결됨","Accessibility service connected"));
+    }
+
+    @Override
+    protected boolean onKeyEvent(KeyEvent event) {
+        InputDevice device = event.getDevice();
+        if (settings == null || !settings.matches(device)) {
+            return false;
+        }
+        if (lastDeviceId != event.getDeviceId()) {
+            recognizer.reset();
+            lastDeviceId = event.getDeviceId();
+        }
+        boolean restricted = !canAct();
+        if (restricted != restrictedInput) {
+            recognizer.reset();
+            closeMenu();
+            restrictedInput = restricted;
+        }
+        RingInput.log(event);
+        if (RingInput.supports(event.getKeyCode())) {
+            recognizer.accept(event);
+            return true;
+        }
+        if (MainActivity.diagnosticsActive) {
+            RingInput.note(Lang.text("미지원 키: ", "Unsupported key: ") + KeyEvent.keyCodeToString(event.getKeyCode()));
+            return true;
+        }
+        return false;
+    }
+
+    private boolean gestureEnabled(RemoteSettings.Gesture gesture) {
+        if (MainActivity.diagnosticsActive) {
+            return settings.matchesDiagnosticGesture(gesture);
+        }
+        if (restrictedInput) {
+            return gesture == RemoteSettings.Gesture.TRIPLE;
+        }
+        if (overlay != null) {
+            return switch (gesture) {
+                case UP, DOWN, TAP, DOUBLE -> true;
+                default -> false;
+            };
+        }
+        return !RemoteSettings.NONE.equals(settings.gesture(gesture));
+    }
+
+    void diagnosticsChanged() {
+        cancelWakeMenu();
+        resetInput();
+    }
+
+    void resetInput() {
+        touches.clear();
+        recognizer.reset();
+        closeMenu();
+    }
+
+    private boolean canAct() {
+        return getSystemService(PowerManager.class).isInteractive()
+                && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    private void onGesture(RemoteSettings.Gesture gesture) {
+        RingInput.noteGesture(gesture);
+        if (MainActivity.diagnosticsActive) {
+            return;
+        }
+        if (!canAct() || restrictedInput) {
+            if (gesture == RemoteSettings.Gesture.TRIPLE) requestWakeMenu();
+            return;
+        }
+        if (overlay == null) {
+            String action=settings.gesture(gesture);
+            RingInput.note(Lang.text("할당 동작: ","Mapped action: ") + ActionLabels.label(this,action));
+            runAction(action);
+            return;
+        }
+        switch (gesture) {
+            case UP -> moveSelection(-1);
+            case DOWN -> moveSelection(1);
+            case TAP -> choose(selected);
+            case DOUBLE -> closeMenu();
+            default -> { }
+        }
+    }
+
+    private void requestWakeMenu() {
+        pendingUntil = SystemClock.elapsedRealtime() + 60000;
+        handler.removeCallbacks(awaitUnlock);
+        if (!canAct()) {
+            tryLaunch(new Intent(this, WakeMenuActivity.class));
+        }
+        handler.post(awaitUnlock);
+    }
+
+    void cancelWakeMenu() {
+        pendingUntil = 0;
+        handler.removeCallbacks(awaitUnlock);
+    }
+
+    void openMenu() {
+        if (settings != null) {
+            openMenu(settings.actions(), Lang.text("동작", "Actions"));
+        }
+    }
+
+    void openAppMenu() {
+        if (settings == null || !canAct() || overlay != null) return;
+        List<String> apps = new ArrayList<>();
+        for (InstalledApps.Entry app : InstalledApps.list(this)) {
+            apps.add(app.action());
+        }
+        openMenu(apps, Lang.text("앱 선택","App picker"));
+    }
+
+    private void openMenu(List<String> actions, String titleText) {
+        if (!canAct() || MainActivity.diagnosticsActive || overlay != null) {
+            return;
+        }
+        menuActions = new ArrayList<>(actions);
+        if (menuActions.isEmpty()) {
+            toast(Lang.text("선택할 항목이 없습니다.","Nothing to select."));
+            return;
+        }
+
+        LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable panel = new android.graphics.drawable.GradientDrawable();
+        panel.setColor(0xff171d1a);
+        panel.setCornerRadius(dp(28));
+        frame.setBackground(panel);
+        frame.setClipToOutline(true);
+        int padding = dp(16);
+        frame.setPadding(padding, padding, padding, padding);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            frame.setAccessibilityPaneTitle(titleText);
+        }
+
+        TextView title = new TextView(this);
+        title.setText(titleText);
+        title.setTextSize(22);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        frame.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText(Lang.text("스와이프로 이동 · 한 번 탭해 실행 · 두 번 탭해 닫기",
+                "Swipe to move · Tap to open · Double tap to close"));
+        hint.setTextColor(0xffaabbb2);
+        hint.setPadding(0, dp(4), 0, dp(12));
+        frame.addView(hint);
+
+        ScrollView scroll = new ScrollView(this);
+        frame.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        for (int index = 0; index < menuActions.size(); index++) {
+            int position = index;
+            Button row = new Button(this);
+            row.setAllCaps(false);
+            String label = ActionLabels.label(this, menuActions.get(index));
+            row.setText(label);
+            row.setContentDescription(label);
+            row.setStateListAnimator(null);
+            row.setElevation(0);
+            row.setOnClickListener(view -> choose(position));
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16),0,dp(16),0);
+            row.setMinHeight(dp(56));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1,-2);
+            rowParams.bottomMargin = dp(6);
+            content.addView(row,rowParams);
+            String action = menuActions.get(index);
+            if (action.startsWith(RemoteSettings.APP_PREFIX)) {
+                try {
+                    android.graphics.drawable.Drawable icon = getPackageManager().getApplicationIcon(action.substring(RemoteSettings.APP_PREFIX.length()));
+                    icon.setBounds(0,0,dp(28),dp(28));
+                    row.setCompoundDrawablesRelative(icon,null,null,null);
+                    row.setCompoundDrawablePadding(dp(12));
+                } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            }
+            menuButtons.add(row);
+        }
+        Button close = new Button(this);
+        close.setText(Lang.text("닫기","Close"));
+        close.setStateListAnimator(null);
+        close.setOnClickListener(view -> closeMenu());
+        frame.addView(close);
+
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                Math.max(1, Math.min(dp(380), getResources().getDisplayMetrics().widthPixels - dp(32))),
+                Math.max(1, Math.min(dp(460), getResources().getDisplayMetrics().heightPixels - dp(72))),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.CENTER;
+        params.dimAmount = 0.36f;
+        try {
+            windows.addView(frame, params);
+            overlay = frame;
+            menuScroll = scroll;
+            recognizer.reset();
+            touches.clear();
+            selected = 0;
+            moveSelection(0);
+        } catch (WindowManager.BadTokenException exception) {
+            menuButtons.clear();
+            menuActions = null;
+            toast(Lang.text("동작 목록을 열 수 없습니다.","Cannot open action list."));
+        }
+    }
+
+    private void moveSelection(int direction) {
+        selected = Math.floorMod(selected + direction, menuButtons.size());
+        for (int index = 0; index < menuButtons.size(); index++) {
+            Button row = menuButtons.get(index);
+            boolean current = index == selected;
+            if (row.isSelected() == current && row.getTag() != null) {
+                continue;
+            }
+            row.setTag(Boolean.TRUE);
+            row.setSelected(current);
+            row.setText((current ? "▶  " : "") + row.getContentDescription());
+            android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+            shape.setCornerRadius(dp(16));
+            shape.setColor(current ? 0xffb5e4d0 : 0xff252e29);
+            row.setBackground(shape);
+            row.setTextColor(current ? 0xff102b22 : 0xfff1f5f2);
+        }
+        ScrollView scroll = menuScroll;
+        Button row = menuButtons.get(selected);
+        scroll.post(() -> {
+            if (scroll == menuScroll && row.isSelected()) {
+                int top = row.getTop();
+                int bottom = row.getBottom();
+                if (top < scroll.getScrollY()) {
+                    scroll.smoothScrollTo(0, top);
+                } else if (bottom > scroll.getScrollY() + scroll.getHeight()) {
+                    scroll.smoothScrollTo(0, bottom - scroll.getHeight() + dp(16));
+                }
+            }
+        });
+        handler.removeCallbacks(menuTimeout);
+        handler.postDelayed(menuTimeout, 15000);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void choose(int position) {
+        if (overlay == null || position >= menuActions.size()) {
+            return;
+        }
+        String action = menuActions.get(position);
+        closeMenu();
+        if (canAct() && !MainActivity.diagnosticsActive) {
+            runAction(action);
+        }
+    }
+
+    private void closeMenu() {
+        handler.removeCallbacks(menuTimeout);
+        if (overlay != null) {
+            windows.removeView(overlay);
+            overlay = null;
+            recognizer.reset();
+        }
+        menuScroll = null;
+        menuActions = null;
+        menuButtons.clear();
+    }
+
+    void runAction(String action) {
+        if (!canAct()) { toast(Lang.text("잠금을 먼저 해제하세요.","Unlock your phone first.")); return; }
+        if (!RemoteSettings.NONE.equals(action) && !isTouchAction(action)) {
+            touches.clear();
+        }
+        switch (action) {
+            case RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN, RemoteSettings.CLICK_CENTER -> queueTouch(action);
+            case RemoteSettings.NONE -> { }
+            case RemoteSettings.MENU -> openMenu();
+            case RemoteSettings.APP_MENU -> openAppMenu();
+            case RemoteSettings.HOME -> global(GLOBAL_ACTION_HOME);
+            case RemoteSettings.BACK -> global(GLOBAL_ACTION_BACK);
+            case RemoteSettings.GPT_LIVE -> ChatGptVoice.launch(this);
+            default -> {
+                if (action.startsWith(RemoteSettings.APP_PREFIX)) {
+                    String packageName = action.substring(RemoteSettings.APP_PREFIX.length());
+                    if (!tryLaunch(getPackageManager().getLaunchIntentForPackage(packageName))) {
+                        toast(ActionLabels.label(this, action) + Lang.text("을(를) 열 수 없습니다."," could not be opened."));
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isTouchAction(String action) {
+        return RemoteSettings.DRAG_UP.equals(action) || RemoteSettings.DRAG_DOWN.equals(action)
+                || RemoteSettings.CLICK_CENTER.equals(action);
+    }
+
+    private void queueTouch(String action) {
+        if (touches.size() == MAX_QUEUED_TOUCHES) {
+            touches.removeFirst();
+        }
+        touches.addLast(action);
+        dispatchNextTouch();
+    }
+
+    private void dispatchNextTouch() {
+        if (touchRunning || touches.isEmpty()) return;
+        if (!canAct() || MainActivity.diagnosticsActive || overlay != null) {
+            touches.clear();
+            return;
+        }
+        String action = touches.removeFirst();
+        Rect screen = new Rect();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            screen.set(windows.getCurrentWindowMetrics().getBounds());
+        } else {
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            windows.getDefaultDisplay().getRealMetrics(metrics);
+            screen.set(0, 0, metrics.widthPixels, metrics.heightPixels);
+        }
+        float x = screen.exactCenterX();
+        Path path = new Path();
+        boolean click = RemoteSettings.CLICK_CENTER.equals(action);
+        if (click) {
+            path.moveTo(x, screen.exactCenterY());
+        } else {
+            boolean up = RemoteSettings.DRAG_UP.equals(action);
+            float top = screen.top + screen.height() * 0.29f;
+            float bottom = screen.top + screen.height() * 0.71f;
+            path.moveTo(x, up ? bottom : top);
+            path.lineTo(x, up ? top : bottom);
+        }
+        GestureDescription stroke = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, click ? 42 : 135))
+                .build();
+        touchRunning = dispatchGesture(stroke, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription completedGesture) {
+                touchRunning = false;
+                dispatchNextTouch();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription cancelledGesture) {
+                touchRunning = false;
+                touches.clear();
+            }
+        }, handler);
+        if (!touchRunning) {
+            touches.clear();
+            toast(Lang.text("화면 조작을 위해 접근성 서비스를 껐다 켜세요.",
+                    "Turn the accessibility service off and on to enable screen controls."));
+        }
+    }
+
+    private void global(int action) {
+        if (!performGlobalAction(action)) {
+            toast(Lang.text("시스템 동작을 실행할 수 없습니다.","System action failed."));
+        }
+    }
+
+    private boolean tryLaunch(Intent intent) {
+        if (intent != null) {
+            try {
+                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return true;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // The app or assistant may no longer be available.
+            }
+        }
+        return false;
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        resetInput();
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onInterrupt() { resetInput(); RingInput.note(Lang.text("접근성 서비스 중단 신호","Accessibility service interrupted")); }
+
+    @Override
+    public void onDestroy() {
+        if (watching) {
+            getSystemService(android.hardware.input.InputManager.class).unregisterInputDeviceListener(inputDevices);
+            unregisterReceiver(screenOff);
+            watching = false;
+        }
+        cancelWakeMenu();
+        resetInput();
+        if (active == this) {
+            active = null;
+        }
+        super.onDestroy();
+    }
+}

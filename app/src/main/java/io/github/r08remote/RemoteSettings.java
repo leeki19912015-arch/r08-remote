@@ -1,0 +1,138 @@
+package io.github.r08remote;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.view.InputDevice;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+final class RemoteSettings {
+    private static final String TRIPLE_EXPLICIT = "triple_action_explicit";
+    static final String NONE = "none";
+    static final String MENU = "menu";
+    static final String APP_MENU = "app_menu";
+    static final String HOME = "home";
+    static final String BACK = "back";
+    static final String DRAG_UP = "drag_up";
+    static final String DRAG_DOWN = "drag_down";
+    static final String CLICK_CENTER = "click_center";
+    static final String GPT_LIVE = "gpt_live";
+    private static String migrate(String action) { return "assist".equals(action) || "app:io.homeassistant.companion.android".equals(action) ? GPT_LIVE : action; }
+    static final String APP_PREFIX = "app:";
+
+    enum Gesture {
+        UP(Lang.text("위로 1회","Swipe up ×1"), NONE),
+        UP_DOUBLE(Lang.text("위로 2회","Swipe up ×2"), NONE),
+        UP_TRIPLE(Lang.text("위로 3회","Swipe up ×3"), NONE),
+        DOWN(Lang.text("아래로 1회","Swipe down ×1"), NONE),
+        DOWN_DOUBLE(Lang.text("아래로 2회","Swipe down ×2"), NONE),
+        DOWN_TRIPLE(Lang.text("아래로 3회","Swipe down ×3"), NONE),
+        TAP(Lang.text("한 번 탭","Tap ×1"), NONE),
+        DOUBLE(Lang.text("두 번 탭","Tap ×2"), NONE),
+        TRIPLE(Lang.text("세 번 탭","Tap ×3"), APP_MENU);
+
+        final String label;
+        final String defaultAction;
+
+        Gesture(String label, String defaultAction) {
+            this.label = label;
+            this.defaultAction = defaultAction;
+        }
+    }
+
+    private final SharedPreferences preferences;
+
+    RemoteSettings(Context context) {
+        preferences = context.getSharedPreferences("remote", Context.MODE_PRIVATE);
+    }
+
+    String gesture(Gesture gesture) {
+        // Migrate the legacy triple-tap menu to the app picker.
+        String action = migrate(preferences.getString(gesture.name(), gesture.defaultAction));
+        return gesture == Gesture.TRIPLE && MENU.equals(action)
+                && !preferences.getBoolean(TRIPLE_EXPLICIT, false) ? APP_MENU : action;
+    }
+
+    boolean matchesDiagnosticGesture(Gesture gesture) {
+        return switch (gesture) {
+            case UP, DOWN, TAP -> true;
+            default -> !NONE.equals(gesture(gesture));
+        };
+    }
+
+    void setGesture(Gesture gesture, String action) {
+        SharedPreferences.Editor edit = preferences.edit().putString(gesture.name(), action);
+        if (gesture == Gesture.TRIPLE) {
+            edit.putBoolean(TRIPLE_EXPLICIT, true);
+        }
+        edit.apply();
+    }
+
+    List<String> actions() {
+        String saved = preferences.getString("actions", null);
+        if (saved == null) {
+            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));
+        }
+        List<String> actions = new ArrayList<>();
+        try {
+            JSONArray entries = new JSONArray(saved);
+            for (int index = 0; index < entries.length(); index++) {
+                String action=migrate(entries.getString(index));
+                if (!GPT_LIVE.equals(action) || !actions.contains(action)) actions.add(action);
+            }
+        } catch (JSONException exception) {
+            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));
+        }
+        return actions;
+    }
+
+    int gestureWindow() {
+        return preferences.getInt("gesture_window", RingInput.BALANCED_WINDOW_MS);
+    }
+
+    void setGestureWindow(int milliseconds) {
+        preferences.edit().putInt("gesture_window", milliseconds).apply();
+    }
+
+    void applyScreenControls() {
+        preferences.edit()
+                .putString(Gesture.UP.name(), DRAG_UP)
+                .putString(Gesture.DOWN.name(), DRAG_DOWN)
+                .putString(Gesture.TAP.name(), CLICK_CENTER)
+                .putString(Gesture.DOUBLE.name(), BACK)
+                .apply();
+    }
+
+    void setActions(List<String> actions) {
+        preferences.edit().putString("actions", new JSONArray(actions).toString()).apply();
+    }
+
+    String device() {
+        return preferences.getString("device", "");
+    }
+
+    void setDevice(String descriptor) {
+        preferences.edit().putString("device", descriptor).apply();
+    }
+
+    static boolean isCandidate(InputDevice device) {
+        return device != null && (device.getName().toLowerCase(Locale.ROOT).contains("r08") || (!device.isVirtual()
+                && (Build.VERSION.SDK_INT >= 29 ? device.isExternal() : device.getVendorId() != 0)));
+    }
+
+    boolean matches(InputDevice device) {
+        if (!isCandidate(device)) {
+            return false;
+        }
+        String selected = device();
+        return selected.isEmpty() ? device.getName().toLowerCase(Locale.ROOT).contains("r08")
+                : selected.equals(device.getDescriptor());
+    }
+}
