@@ -1,6 +1,8 @@
 package com.anezium.ringhealth.internal.storage;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 
@@ -17,6 +19,10 @@ import com.anezium.ringhealth.SleepSession;
 import com.anezium.ringhealth.internal.protocol.SleepProtocol;
 
 import java.util.List;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 
 @RunWith(AndroidJUnit4.class)
 public class HealthDatabaseInstrumentedTest {
@@ -31,6 +37,36 @@ public class HealthDatabaseInstrumentedTest {
     }
 
     @After public void tearDown() { database.close(); }
+
+    @Test public void largeBackupRoundTripsAndInvalidTailRollsBackAllBatches() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File directory = Files.createTempDirectory(context.getCacheDir().toPath(), "health-").toFile();
+        List<HealthSampleEntity> samples = new ArrayList<>();
+        String ring = new String(new char[52_000]).replace('\0', 'R');
+        long firstObservedAt = 1_754_068_800_000L;
+        for (int i = 0; i < 520; i++) {
+            samples.add(HealthSampleEntity.manual(ring, "SPO2", firstObservedAt + i, 98.0, 98));
+        }
+        dao.insertSamples(samples);
+        HealthBackupStore store = new HealthBackupStore(database);
+        File backup = new File(directory, store.exportTo(directory).fileName);
+        try {
+            assertTrue(backup.length() > 25L * 1024 * 1024);
+            database.clearAllTables();
+            assertEquals(520, store.importLatest(directory).sampleCount);
+            HealthSampleEntity latest = dao.latest("SPO2");
+            assertEquals(98.0, latest.value, 0.0);
+            assertEquals(firstObservedAt + 519, latest.observedAtEpochMs);
+
+            database.clearAllTables();
+            Files.write(backup.toPath(), new byte[]{'x'}, StandardOpenOption.APPEND);
+            assertThrows(RuntimeException.class, () -> store.importLatest(directory));
+            assertTrue(dao.recentSamples(1).isEmpty());
+        } finally {
+            backup.delete();
+            directory.delete();
+        }
+    }
 
     @Test public void repeatedHistorySyncIsIdempotentButManualSourceRemainsDistinct() {
         long observedAt = 1_754_068_800_000L;

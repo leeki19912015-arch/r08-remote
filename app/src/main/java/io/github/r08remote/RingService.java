@@ -36,6 +36,16 @@ public final class RingService extends AccessibilityService {
     static RingService active;
     private RemoteSettings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService appMenuLoader = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private List<String> appMenuActions;
+    private boolean appMenuRequested, appMenuLoading, appMenuInvalidated;
+    private final BroadcastReceiver packageChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            appMenuActions = null;
+            appMenuInvalidated = appMenuLoading;
+            loadAppMenu();
+        }
+    };
     private final FocusNavigator focusNavigator = new FocusNavigator(this);
     private final LiveActionLauncher liveActions = new LiveActionLauncher(this, handler,
             () -> active == this && canAct() && !MainActivity.diagnosticsActive);
@@ -152,8 +162,14 @@ public final class RingService extends AccessibilityService {
             filter.addAction(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_USER_PRESENT);
             registerReceiver(screenState, filter);
+            IntentFilter packages = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
+            packages.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            packages.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            packages.addDataScheme("package");
+            registerReceiver(packageChanges, packages);
             watching = true;
         }
+        loadAppMenu();
         refreshMediaGuard();
         RingInput.note(Lang.text("접근성 서비스 연결됨","Accessibility service connected"));
     }
@@ -179,6 +195,7 @@ public final class RingService extends AccessibilityService {
                     && lastAcceptedFromMedia != fromMediaSession && received - lastAcceptedAt < 150L) return true;
             lastAcceptedFromMedia = fromMediaSession;
             lastAcceptedAt = received;
+            appMenuRequested = false;
             liveActions.cancel();
             lastAcceptedDevice = event.getDeviceId();
             lastAcceptedCode = event.getKeyCode();
@@ -257,6 +274,7 @@ public final class RingService extends AccessibilityService {
     }
 
     void resetInput() {
+        appMenuRequested = false;
         liveActions.cancel();
         if (inputWakeLock != null && inputWakeLock.isHeld()) inputWakeLock.release();
         touches.clear();
@@ -306,6 +324,8 @@ public final class RingService extends AccessibilityService {
                 .putExtra(WakeMenuActivity.EXTRA_ACTION, ActionLabels.label(this, action))
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))) {
             RingInput.note(Lang.text("깨우기 화면을 열지 못했습니다.", "Could not open the wake screen."));
+            cancelWakeMenu();
+            return;
         }
         scheduleWakeCheck(0);
     }
@@ -373,11 +393,41 @@ public final class RingService extends AccessibilityService {
 
     void openAppMenu() {
         if (settings == null || !canAct() || overlay != null) return;
-        List<String> apps = new ArrayList<>();
-        for (InstalledApps.Entry app : InstalledApps.list(this)) {
-            apps.add(app.action());
+        if (appMenuActions != null) {
+            openMenu(appMenuActions, Lang.text("앱 선택","App picker"));
+        } else {
+            appMenuRequested = true;
+            loadAppMenu();
         }
-        openMenu(apps, Lang.text("앱 선택","App picker"));
+    }
+
+    private void loadAppMenu() {
+        if (appMenuLoading || appMenuActions != null) return;
+        appMenuLoading = true;
+        appMenuLoader.execute(() -> {
+            List<String> actions = new ArrayList<>();
+            try {
+                for (InstalledApps.Entry app : InstalledApps.list(this)) actions.add(app.action());
+            } catch (RuntimeException failure) {
+                android.util.Log.w("R08Remote", "Cannot load installed apps", failure);
+                handler.post(() -> finishAppMenuLoad(null));
+                return;
+            }
+            handler.post(() -> finishAppMenuLoad(actions));
+        });
+    }
+
+    private void finishAppMenuLoad(List<String> actions) {
+        appMenuLoading = false;
+        if (active != this) return;
+        if (appMenuInvalidated) {
+            appMenuInvalidated = false;
+            loadAppMenu();
+            return;
+        }
+        appMenuActions = actions;
+        if (appMenuRequested && actions != null && !MainActivity.diagnosticsActive) openAppMenu();
+        appMenuRequested = false;
     }
 
     private void openMenu(List<String> actions, String titleText) {
@@ -712,6 +762,7 @@ public final class RingService extends AccessibilityService {
         if (watching) {
             getSystemService(android.hardware.input.InputManager.class).unregisterInputDeviceListener(inputDevices);
             unregisterReceiver(screenState);
+            unregisterReceiver(packageChanges);
             watching = false;
         }
         if (mediaGuard != null) { mediaGuard.stop(); mediaGuard = null; }
@@ -721,6 +772,7 @@ public final class RingService extends AccessibilityService {
             active = null;
             RingHealthRuntime.serviceActive(this, false);
         }
+        appMenuLoader.shutdownNow();
         super.onDestroy();
     }
 }

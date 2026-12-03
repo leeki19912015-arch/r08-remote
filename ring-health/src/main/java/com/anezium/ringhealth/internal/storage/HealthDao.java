@@ -26,6 +26,9 @@ public interface HealthDao {
     @Query("SELECT * FROM health_samples ORDER BY observedAtEpochMs ASC, id ASC")
     List<HealthSampleEntity> allSamples();
 
+    @Query("SELECT * FROM health_samples WHERE id > :afterId ORDER BY id LIMIT :limit")
+    List<HealthSampleEntity> backupPage(long afterId, int limit);
+
     @Query("SELECT * FROM health_samples WHERE metric = :metric ORDER BY observedAtEpochMs DESC LIMIT 1")
     HealthSampleEntity latest(String metric);
 

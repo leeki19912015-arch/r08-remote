@@ -40,7 +40,7 @@ import com.anezium.ringhealth.internal.protocol.LegacyHistoryProtocol;
 import com.anezium.ringhealth.internal.protocol.SleepProtocol;
 import com.anezium.ringhealth.internal.protocol.StepProtocol;
 import com.anezium.ringhealth.internal.storage.HealthDao;
-import com.anezium.ringhealth.internal.storage.HealthBackupCodec;
+import com.anezium.ringhealth.internal.storage.HealthBackupStore;
 import com.anezium.ringhealth.internal.storage.HealthDatabase;
 import com.anezium.ringhealth.internal.storage.HealthSampleEntity;
 import com.anezium.ringhealth.internal.storage.SleepSessionEntity;
@@ -635,10 +635,7 @@ public class RingHealthBackend {
         databaseExecutor.execute(() -> {
             HealthBackupResult result;
             try {
-                List<HealthSampleEntity> all = dao.allSamples();
-                File file = HealthBackupCodec.write(directory, all, System.currentTimeMillis());
-                result = HealthBackupResult.success(
-                        "Exported " + all.size() + " samples", file.getName(), all.size());
+                result = new HealthBackupStore(HealthDatabase.get(context)).exportTo(directory);
             } catch (Exception failure) {
                 Log.e(TAG, "Health export failed", failure);
                 result = HealthBackupResult.error("Export failed: " + safeMessage(failure));
@@ -652,19 +649,8 @@ public class RingHealthBackend {
         databaseExecutor.execute(() -> {
             HealthBackupResult result;
             try {
-                File file = HealthBackupCodec.newest(directory);
-                if (file == null) {
-                    result = HealthBackupResult.error("No timestamped backup found");
-                } else {
-                    List<HealthSampleEntity> imported = HealthBackupCodec.read(file);
-                    long[] insertedIds = dao.insertSamples(imported);
-                    int inserted = 0;
-                    for (long id : insertedIds) if (id != -1L) inserted++;
-                    result = HealthBackupResult.success(
-                            "Imported " + inserted + " new of " + imported.size() + " samples",
-                            file.getName(), inserted);
-                    refreshStorage();
-                }
+                result = new HealthBackupStore(HealthDatabase.get(context)).importLatest(directory);
+                if (result.success) refreshStorage();
             } catch (Exception failure) {
                 Log.e(TAG, "Health import failed", failure);
                 result = HealthBackupResult.error("Import failed: " + safeMessage(failure));

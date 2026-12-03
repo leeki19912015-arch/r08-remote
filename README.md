@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.9.5/R08-Remote-v0.9.5-EN.apk) · [Korean APK](../../releases/download/v0.9.5/R08-Remote-v0.9.5-KO.apk)
+[Download the English or Korean APK from GitHub Releases](../../releases)
 
-Version **0.9.5** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Install one language APK on **Android 9.0 or later**. **v0.9.6** introduces a dedicated release certificate. To move from a debug-signed build (**v0.9.5 or earlier**), uninstall it before installing the new APK. Before uninstalling, you can export sensor measurements as JSON in Health settings. That backup excludes step history, sleep history, and app settings.
 
 ## Connect the ring
 

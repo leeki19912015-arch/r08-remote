@@ -34,6 +34,11 @@ public final class HealthBackupCodec {
 
     public static File write(File directory, List<HealthSampleEntity> samples,
                              long exportedAtEpochMs) throws IOException {
+        return writeSamples(directory, samples, exportedAtEpochMs);
+    }
+
+    static File writeSamples(File directory, Iterable<HealthSampleEntity> samples,
+                             long exportedAtEpochMs) throws IOException {
         if (!directory.exists() && !directory.mkdirs()) {
             throw new IOException("Cannot create " + directory.getAbsolutePath());
         }
@@ -56,7 +61,7 @@ public final class HealthBackupCodec {
             for (HealthSampleEntity sample : samples) writeSample(writer, sample);
             writer.endArray();
             writer.endObject();
-        } catch (IOException failure) {
+        } catch (IOException | RuntimeException failure) {
             temporary.delete();
             throw failure;
         }
@@ -90,9 +95,16 @@ public final class HealthBackupCodec {
     }
 
     public static List<HealthSampleEntity> read(File file) throws IOException {
+        ArrayList<HealthSampleEntity> samples = new ArrayList<>();
+        readSamples(file, samples::add);
+        return samples;
+    }
+
+    static void readSamples(File file, java.util.function.Consumer<HealthSampleEntity> sample)
+            throws IOException {
         String format = null;
         int version = -1;
-        ArrayList<HealthSampleEntity> samples = new ArrayList<>();
+        boolean hasSamples = false;
         try (JsonReader reader = new JsonReader(new BufferedReader(new InputStreamReader(
                 new FileInputStream(file), StandardCharsets.UTF_8)))) {
             reader.beginObject();
@@ -105,8 +117,10 @@ public final class HealthBackupCodec {
                         version = reader.nextInt();
                         break;
                     case "samples":
+                        if (hasSamples) throw new IOException("Duplicate samples array");
+                        hasSamples = true;
                         reader.beginArray();
-                        while (reader.hasNext()) samples.add(readSample(reader));
+                        while (reader.hasNext()) sample.accept(readSample(reader));
                         reader.endArray();
                         break;
                     default:
@@ -115,11 +129,13 @@ public final class HealthBackupCodec {
                 }
             }
             reader.endObject();
+            if (reader.peek() != android.util.JsonToken.END_DOCUMENT) {
+                throw new IOException("Unexpected content after health backup");
+            }
         }
-        if (!FORMAT.equals(format) || version != VERSION) {
+        if (!FORMAT.equals(format) || version != VERSION || !hasSamples) {
             throw new IOException("Unsupported health backup format");
         }
-        return samples;
     }
 
     private static void writeSample(JsonWriter writer, HealthSampleEntity sample) throws IOException {

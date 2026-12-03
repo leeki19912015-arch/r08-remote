@@ -139,13 +139,15 @@ final class RingInput {
     }
 
     void accept(KeyEvent event) {
+        accept(event, SystemClock.uptimeMillis());
+    }
+
+    void accept(KeyEvent event, long now) {
         RemoteSettings.Gesture gesture = gestureFor(event.getKeyCode());
         if (gesture == null) {
             return;
         }
-        long now = SystemClock.uptimeMillis();
-        boolean samePress = event.getDownTime() > 0 && lastDown == event.getDownTime()
-                && lastCode == event.getKeyCode() && !pressReleased && now - lastReceivedAt < 75L;
+        boolean samePress = lastDown == event.getDownTime() && lastCode == event.getKeyCode();
         if (event.isCanceled()) {
             if (samePress) reset();
             return;
@@ -155,7 +157,8 @@ final class RingInput {
             return;
         }
         // Use receipt time, as upstream does; delayed or reused HID timestamps are unreliable.
-        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0 || samePress) {
+        boolean duplicate = samePress && event.getDownTime() > 0 && !pressReleased && now - lastReceivedAt < 75L;
+        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0 || duplicate) {
             return;
         }
         lastDown = event.getDownTime();

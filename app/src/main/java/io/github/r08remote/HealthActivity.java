@@ -50,7 +50,6 @@ import java.util.function.Consumer;
 public final class HealthActivity extends Activity {
     private static final int PERMISSIONS = 82, EXPORT = 83, IMPORT = 84;
     private static final long CHART_WINDOW = 12L * 60L * 60L * 1000L;
-    private static final long MAX_IMPORT = 25L * 1024L * 1024L;
     private static final Executor FILES = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean redrawQueued;
@@ -744,7 +743,7 @@ public final class HealthActivity extends Activity {
                 try (InputStream in = new java.io.FileInputStream(new File(directory, result.fileName));
                      OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                     if (out == null) throw new java.io.IOException("No output stream");
-                    copy(in, out, Long.MAX_VALUE);
+                    copy(in, out);
                     message = tr("내보내기 완료: ", "Exported: ") + result.sampleCount;
                 } catch (Exception e) { message = tr("내보내기 실패: ", "Export failed: ") + e.getMessage(); }
                 clean(directory);
@@ -768,7 +767,7 @@ public final class HealthActivity extends Activity {
                 File file = new File(directory, "r08-health-" + stamp + "_" + now + ".json");
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(file)) {
                     if (in == null) throw new java.io.IOException("No input stream");
-                    copy(in, out, MAX_IMPORT);
+                    copy(in, out);
                 }
                 File imported = directory;
                 b.importLatestHealthData(imported, result -> {
@@ -782,12 +781,9 @@ public final class HealthActivity extends Activity {
         });
     }
 
-    private static void copy(InputStream in, OutputStream out, long limit) throws java.io.IOException {
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
         byte[] buffer = new byte[8192];
-        long total = 0;
         for (int n; (n = in.read(buffer)) != -1;) {
-            total += n;
-            if (total > limit) throw new java.io.IOException("Backup too large");
             out.write(buffer, 0, n);
         }
     }

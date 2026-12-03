@@ -22,24 +22,29 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;34.0.0
           log-accepted-android-sdk-licenses: false
-      - run: ./gradlew :ring-health:testDebugUnitTest :ring-health:lintDebug :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+      - run: ./gradlew :ring-health:testDebugUnitTest :ring-health:lintDebug :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanRelease :app:assembleEnglishRelease :app:lintKoreanDebug :app:lintEnglishDebug
+      - name: Enable KVM for the Android emulator
+        run: sudo chmod a+rw /dev/kvm
+      - name: Test input, Room and backup restore on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: ./gradlew :ring-health:connectedDebugAndroidTest :app:connectedKoreanDebugAndroidTest
       - uses: actions/upload-artifact@v4
         with:
           name: r08-remote-korean
-          path: app/build/outputs/apk/korean/debug/app-korean-debug.apk
+          path: app/build/outputs/apk/korean/release/app-korean-release-unsigned.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
           name: r08-remote-english
-          path: app/build/outputs/apk/english/debug/app-english-debug.apk
+          path: app/build/outputs/apk/english/release/app-english-release-unsigned.apk
           if-no-files-found: error
 
   publish:
-    if: >-
-      github.event_name == 'push' &&
-      (startsWith(github.ref, 'refs/tags/v') ||
-      (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish R08 Remote v')))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.R08_CI_SIGNING == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -52,10 +57,17 @@ jobs:
         with:
           pattern: r08-remote-*
           merge-multiple: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;34.0.0
       - name: Publish versioned APK
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          R08_KEYSTORE_BASE64: ${{ secrets.R08_KEYSTORE_BASE64 }}
+          R08_KEYSTORE_PASSWORD: ${{ secrets.R08_KEYSTORE_PASSWORD }}
+          R08_KEY_ALIAS: ${{ secrets.R08_KEY_ALIAS }}
+          R08_KEY_PASSWORD: ${{ secrets.R08_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           VERSION=$(awk -F"'" '/^[[:space:]]*versionName / { print $2 }' app/build.gradle)
@@ -76,8 +88,27 @@ jobs:
 
           KO="R08-Remote-$TAG-KO.apk"
           EN="R08-Remote-$TAG-EN.apk"
-          mv app-korean-debug.apk "$KO"
-          mv app-english-debug.apk "$EN"
+          : "${R08_KEYSTORE_BASE64:?Missing release keystore secret}"
+          : "${R08_KEYSTORE_PASSWORD:?Missing release keystore password}"
+          : "${R08_KEY_ALIAS:?Missing release key alias}"
+          : "${R08_KEY_PASSWORD:?Missing release key password}"
+          # R08 Remote release certificate introduced in v0.9.6.
+          EXPECTED="4fdb1e700150d79564e62dc7edf9fc8411ff7451634eb3631197ea7df99ed9b4"
+          keystore=$(mktemp)
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$R08_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          sign_apk() {
+            "$signer" sign --ks "$keystore" --ks-key-alias "$R08_KEY_ALIAS" \
+              --ks-pass env:R08_KEYSTORE_PASSWORD --key-pass env:R08_KEY_PASSWORD --out "$2" "$1"
+            actual=$("$signer" verify --print-certs "$2" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}')
+            if [[ "$actual" != "${EXPECTED,,}" ]]; then
+              echo "APK signer differs from the expected release certificate" >&2
+              exit 1
+            fi
+          }
+          sign_apk app-korean-release-unsigned.apk "$KO"
+          sign_apk app-english-release-unsigned.apk "$EN"
           sha256sum "$KO" "$EN" > SHA256SUMS.txt
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
