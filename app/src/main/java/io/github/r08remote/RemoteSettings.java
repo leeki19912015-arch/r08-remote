@@ -22,12 +22,15 @@ final class RemoteSettings {
     static final String BACK = "back";
     static final String DRAG_UP = "drag_up";
     static final String DRAG_DOWN = "drag_down";
-    static final String CLICK_CENTER = "click_center";
+    static final String ACTIVATE = "activate";
+    static final String FOCUS_PREVIOUS = "focus_previous";
+    static final String FOCUS_NEXT = "focus_next";
     static final String GPT_LIVE = "gpt_live";
     static final String TRANSLATE_LIVE = "translate_live";
     static final String BIXBY_VOICE = "bixby_voice";
     private static String migrate(String action) {
         if ("gemini_live".equals(action) || "system_assistant".equals(action)) return NONE;
+        if ("click_center".equals(action)) return ACTIVATE;
         return "assist".equals(action) || "app:io.homeassistant.companion.android".equals(action) ? GPT_LIVE : action;
     }
     static final String APP_PREFIX = "app:";
@@ -149,7 +152,7 @@ final class RemoteSettings {
         preferences.edit()
                 .putString(Gesture.UP.name(), DRAG_UP)
                 .putString(Gesture.DOWN.name(), DRAG_DOWN)
-                .putString(Gesture.TAP.name(), CLICK_CENTER)
+                .putString(Gesture.TAP.name(), ACTIVATE)
                 .putString(Gesture.DOUBLE.name(), BACK)
                 .apply();
     }

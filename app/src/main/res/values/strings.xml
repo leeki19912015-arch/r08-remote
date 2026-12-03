@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">R08</string>
-    <string name="service_description">선택한 R08 반지의 입력으로 지정 동작을 실행합니다. 실시간 AI·통역 동작을 직접 요청했을 때만 해당 앱의 화면 버튼을 확인하고 눌러 실행합니다. 화면 내용은 저장하거나 전송하지 않습니다.</string>
+    <string name="service_description">선택한 R08 반지의 입력으로 지정 동작을 실행합니다. 선택 항목 이동·실행 또는 실시간 AI·통역 동작을 요청하면 필요한 화면 버튼을 확인하고 조작합니다. 화면 내용은 저장하거나 전송하지 않습니다.</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>

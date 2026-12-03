@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.9.4/R08-Remote-v0.9.4-EN.apk) · [Korean APK](../../releases/download/v0.9.4/R08-Remote-v0.9.4-KO.apk)
+[English APK](../../releases/download/v0.9.5/R08-Remote-v0.9.5-EN.apk) · [Korean APK](../../releases/download/v0.9.5/R08-Remote-v0.9.5-KO.apk)
 
-Version **0.9.4** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.9.5** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -22,7 +22,7 @@ Version **0.9.4** requires **Android 9.0 or later**. The two APKs use the same a
 - Choose **Home → Appearance → Theme** to switch between Light and Dark.
 
 - **Triple tap** opens the installed-app picker by default. Swipe up or down to move, tap once to open the selected app, and tap twice to close the picker.
-- In **Gestures → Restore defaults**, swipe up and down become screen drags, single tap taps the center, and double tap goes back. You can assign each gesture separately.
+- In **Gestures → Restore defaults**, swipe up and down become screen drags, single tap activates the focused item, and double tap goes back. You can assign each gesture separately.
 - Configure ten gestures: swipe up/down, one to four taps, one tap + up/down, and two taps + up/down. Plain swipes no longer wait for a second or third swipe. A matching configured tap+swipe shortcut consumes the pending taps and swipe as one action. Unassigned shortcuts do not consume ordinary gestures.
 - **Input timing**: 420/550/700 ms (default 550 ms). Tap+swipe gets an extra 150 ms, with a 75 ms tap-bounce filter. Plain swipes remain immediate. Previous 160/240/320 ms settings map to 550 ms.
 - On upgrade, old double-swipe bindings migrate to one tap + swipe; triple-swipe bindings migrate to two taps + swipe in the same direction. Existing tap and single-swipe bindings, including the triple-tap app picker, are preserved. New shortcuts otherwise start unassigned.
@@ -62,7 +62,7 @@ Source: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Br
 
 Assign GPT Live, Google Live Translate or Bixby Voice. Install and set up the target apps, including microphone permission. Configure translation languages in Google Translate first. Direct Translate/Bixby modes depend on app and device versions. Screen contents are not stored or transmitted. Gemini Live and Default assistant shortcuts were removed after real-device failure; existing assignments become unassigned. Regular app launching remains available.
 
-### v0.9.4 Health dashboard
+### v0.9.5 Health dashboard
 
 Enable/disable all writes and verifies the available native auto settings sequentially, then configures app history sync and sleep import. HRV and stress have no confirmed native automatic history; opt-in scheduled readings use the existing manual commands after a periodic sync, no more often than the selected interval (30/60/120 minutes). A connected, worn ring is required; battery usage may increase, and failed attempts produce no sample. Scheduled readings default off and can be disabled independently. Ring-side passive step/sleep detection may continue. Scheduled samples have source SCHEDULED; older upstream apps may not accept these JSON backups. The dashboard updates existing views instead of rebuilding the Activity on each snapshot.
 
@@ -71,3 +71,7 @@ History sync now runs automatically after initial connection and at the selected
 ### Accessibility and connection
 
 After enabling Accessibility and returning to the app, or pressing Close in the setup guide, R08 automatically requests connection recovery. It preserves a healthy BLE session and requests nearby-device permissions if missing. The ring must be powered and within range. Google Live Translate is the last built-in quick action and assignment choice.
+
+### Activate selection
+
+Activate selection (Enter) replaces the old center tap, including existing assignments. It clicks an accessibility- or input-focused control. With no suitable focus, the first selectable item is focused without clicking (tap again to activate). There is no blind center-screen tap. Select previous/next item can optionally be assigned to swipes. Only the active window's accessibility information is used; screen contents are not stored or transmitted. Apps without accessible controls may not support activation.

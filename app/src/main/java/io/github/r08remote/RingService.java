@@ -36,6 +36,7 @@ public final class RingService extends AccessibilityService {
     static RingService active;
     private RemoteSettings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final FocusNavigator focusNavigator = new FocusNavigator(this);
     private final LiveActionLauncher liveActions = new LiveActionLauncher(this, handler,
             () -> active == this && canAct() && !MainActivity.diagnosticsActive);
     private final RingInput recognizer = new RingInput(handler, this::onGesture, this::gestureEnabled,
@@ -600,7 +601,8 @@ public final class RingService extends AccessibilityService {
 
     private static boolean isTouchAction(String action) {
         return RemoteSettings.DRAG_UP.equals(action) || RemoteSettings.DRAG_DOWN.equals(action)
-                || RemoteSettings.CLICK_CENTER.equals(action);
+                || RemoteSettings.ACTIVATE.equals(action)
+                || RemoteSettings.FOCUS_PREVIOUS.equals(action) || RemoteSettings.FOCUS_NEXT.equals(action);
     }
 
     private void queueTouch(String action) {
@@ -618,6 +620,21 @@ public final class RingService extends AccessibilityService {
             return;
         }
         String action = touches.removeFirst();
+        if (RemoteSettings.ACTIVATE.equals(action)) {
+            FocusNavigator.Result result = focusNavigator.activate();
+            if (result == FocusNavigator.Result.NONE) {
+                toast(Lang.text("선택할 항목이 없습니다.", "No selectable item."));
+            }
+            handler.post(this::dispatchNextTouch);
+            return;
+        }
+        if (RemoteSettings.FOCUS_PREVIOUS.equals(action) || RemoteSettings.FOCUS_NEXT.equals(action)) {
+            if (!focusNavigator.move(RemoteSettings.FOCUS_NEXT.equals(action))) {
+                toast(Lang.text("선택할 항목이 없습니다.", "No selectable item."));
+            }
+            handler.post(this::dispatchNextTouch);
+            return;
+        }
         Rect screen = new Rect();
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             screen.set(windows.getCurrentWindowMetrics().getBounds());
@@ -628,18 +645,13 @@ public final class RingService extends AccessibilityService {
         }
         float x = screen.exactCenterX();
         Path path = new Path();
-        boolean click = RemoteSettings.CLICK_CENTER.equals(action);
-        if (click) {
-            path.moveTo(x, screen.exactCenterY());
-        } else {
-            boolean up = RemoteSettings.DRAG_UP.equals(action);
-            float top = screen.top + screen.height() * 0.29f;
-            float bottom = screen.top + screen.height() * 0.71f;
-            path.moveTo(x, up ? bottom : top);
-            path.lineTo(x, up ? top : bottom);
-        }
+        boolean up = RemoteSettings.DRAG_UP.equals(action);
+        float top = screen.top + screen.height() * 0.29f;
+        float bottom = screen.top + screen.height() * 0.71f;
+        path.moveTo(x, up ? bottom : top);
+        path.lineTo(x, up ? top : bottom);
         GestureDescription stroke = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, click ? 42 : 135))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 135))
                 .build();
         touchRunning = dispatchGesture(stroke, new GestureResultCallback() {
             @Override
