@@ -14,5 +14,5 @@ public record HealthSample(
         Integer dayIndex,
         Integer intervalMinutes) {
 
-    public enum Source { MANUAL, INTERVAL }
+    public enum Source { MANUAL, INTERVAL, SCHEDULED }
 }

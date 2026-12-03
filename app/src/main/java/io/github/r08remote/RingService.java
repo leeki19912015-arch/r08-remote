@@ -53,6 +53,8 @@ public final class RingService extends AccessibilityService {
     private long lastAcceptedDownTime = -1;
     private int lastAcceptedCode = -1;
     private int lastAcceptedDevice = Integer.MIN_VALUE;
+    private boolean lastAcceptedFromMedia;
+    private long lastAcceptedAt = -1;
     private static final int MAX_QUEUED_TOUCHES = 3;
     private final ArrayDeque<String> touches = new ArrayDeque<>();
     private boolean touchRunning;
@@ -170,16 +172,24 @@ public final class RingService extends AccessibilityService {
         }
         if (RingInput.supports(event.getKeyCode()) && event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getRepeatCount() == 0 && !event.isCanceled()) {
+            long received = SystemClock.uptimeMillis();
             if (lastAcceptedDevice == event.getDeviceId() && lastAcceptedCode == event.getKeyCode()
-                    && lastAcceptedDownTime == event.getDownTime()) return true;
+                    && lastAcceptedDownTime == event.getDownTime()
+                    && lastAcceptedFromMedia != fromMediaSession && received - lastAcceptedAt < 150L) return true;
+            lastAcceptedFromMedia = fromMediaSession;
+            lastAcceptedAt = received;
             liveActions.cancel();
             lastAcceptedDevice = event.getDeviceId();
             lastAcceptedCode = event.getKeyCode();
             lastAcceptedDownTime = event.getDownTime();
         }
         if (lastDeviceId != event.getDeviceId()) {
-            recognizer.reset();
-            wakeRecognizer.reset();
+            InputDevice previous = InputDevice.getDevice(lastDeviceId);
+            // A single R08 can expose several HID interfaces under the same name.
+            if (previous == null || !previous.getName().equalsIgnoreCase(device.getName())) {
+                recognizer.reset();
+                wakeRecognizer.reset();
+            }
             lastDeviceId = event.getDeviceId();
         }
         boolean restricted = !canAct();

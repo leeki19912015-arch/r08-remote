@@ -133,7 +133,11 @@ final class RemoteSettings {
     }
 
     int gestureWindow() {
-        return preferences.getInt("gesture_window", RingInput.BALANCED_WINDOW_MS);
+        int saved = preferences.getInt("gesture_window", RingInput.SLOW_WINDOW_MS);
+        if (saved == RingInput.RELAXED_WINDOW_MS || saved == RingInput.SLOW_WINDOW_MS
+                || saved == RingInput.EXTRA_SLOW_WINDOW_MS) return saved;
+        // Existing short presets no longer fit the ring's physical tap/swipe timing.
+        return RingInput.SLOW_WINDOW_MS;
     }
 
     void setGestureWindow(int milliseconds) {

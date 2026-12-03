@@ -323,7 +323,7 @@ public final class MainActivity extends Activity {
             button.setTextSize(12);
             button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             button.setCompoundDrawablesWithIntrinsicBounds(null,
-                    index == 4 ? null : new NavIcon(index, selected ? ACCENT : MUTED), null, null);
+                    new NavIcon(index, selected ? ACCENT : MUTED), null, null);
             button.setCompoundDrawablePadding(dp(3));
             button.setGravity(Gravity.CENTER);
             button.setMinWidth(0);
@@ -394,7 +394,6 @@ public final class MainActivity extends Activity {
                 else service.runAction(action);
             });
         }
-        button(quick, tr("건강", "Health"), () -> startActivity(new Intent(this, HealthActivity.class)));
 
         LinearLayout controls = card();
         heading(controls, tr("연결 관리", "Connection settings"), 19);
@@ -404,7 +403,7 @@ public final class MainActivity extends Activity {
         button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
         gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
         String[] guardModes = {tr("꺼짐", "Off"), tr("화면 꺼짐", "Screen off"), tr("항상", "Always")};
-        gestureRow(controls, tr("미디어 키 보호", "Media key guard"),
+        gestureRow(controls, tr("반지 전용 조작", "Ring-only controls"),
                 guardModes[settings.mediaGuardMode()], this::pickScreenOffGuard);
 
         LinearLayout appearance = card();
@@ -415,13 +414,13 @@ public final class MainActivity extends Activity {
 
     private void pickScreenOffGuard() {
         String[] labels = {tr("꺼짐", "Off"), tr("화면 꺼짐만", "Screen-off only"), tr("항상", "Always")};
-        new AlertDialog.Builder(this).setTitle(tr("미디어 키 보호", "Media key guard"))
+        new AlertDialog.Builder(this).setTitle(tr("반지 전용 조작", "Ring-only controls"))
                 .setSingleChoiceItems(labels, settings.mediaGuardMode(), (dialog, index) -> {
                     dialog.dismiss();
                     if (index == 2) {
                         new AlertDialog.Builder(this)
-                                .setMessage(tr("항상 보호하면 음악 및 다른 이어폰 버튼에 영향을 줄 수 있습니다. Android 기기에 따라 보호가 제한될 수 있습니다.",
-                                        "Always may affect music and other headset controls. Android may limit interception."))
+                                .setMessage(tr("항상 사용하면 다른 이어폰의 재생 버튼에 영향을 줄 수 있습니다.",
+                                        "Always may affect other headset media buttons."))
                                 .setNegativeButton(tr("취소", "Cancel"), null)
                                 .setPositiveButton(tr("적용", "Apply"), (d, i) -> setMediaGuardMode(2)).show();
                     } else setMediaGuardMode(index);
@@ -451,10 +450,8 @@ public final class MainActivity extends Activity {
     private void renderGestureSettings() {
         LinearLayout setup = card();
         heading(setup, tr("화면 조작", "Screen controls"), 19);
-        text(setup, tr("스와이프로 화면을 밀고, 탭으로 선택하거나 뒤로 갈 수 있어요.",
-                "Use swipes to drag the screen and taps to select or go back."), MUTED);
-        primary(setup, tr("화면 조작 빠른 설정", "Set up screen controls"), this::confirmScreenControls);
-        gestureRow(setup, tr("탭 조합 입력 간격", "Tap sequence timing"),
+        primary(setup, tr("기본 설정 복원", "Restore defaults"), this::confirmScreenControls);
+        gestureRow(setup, tr("입력 간격", "Input timing"),
                 timingLabel(settings.gestureWindow()) + " · " + settings.gestureWindow() + " ms", this::pickGestureTiming);
 
         LinearLayout swipes = card();
@@ -508,12 +505,30 @@ public final class MainActivity extends Activity {
         rendered.post(() -> rendered.scrollTo(0, offset));
     }
 
-    private void accessibilityGuide(){
-        new AlertDialog.Builder(this).setTitle(tr("접근성 활성화","Enable accessibility"))
-        .setMessage(tr("1. 접근성 → 설치된 앱 → R08을 선택하세요.\n\n2. 제한된 설정 메시지가 나오면 설정 → 애플리케이션 → R08 → 우측 상단 ⋮ → 제한된 설정 허용을 누르세요. 필요 시 인증하세요.\n\n3. 접근성으로 돌아와 R08을 켜세요.\n\n메뉴 이름은 Android 버전에 따라 다를 수 있습니다.","1. Open Accessibility → Installed apps → R08.\n\n2. If Android blocks the setting, open Settings → Apps → R08 → top-right ⋮ → Allow restricted settings. Authenticate if prompted.\n\n3. Return to Accessibility and enable R08.\n\nMenu names may vary by device."))
-        .setPositiveButton(tr("접근성 열기","Accessibility"),(a,b)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-        .setNeutralButton(tr("앱 정보","App info"),(a,b)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
-        .setNegativeButton(tr("닫기","Close"),null).show();
+    private void accessibilityGuide() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(8), dp(20), dp(10));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(tr("접근성 활성화", "Enable accessibility"))
+                .setView(body).setNegativeButton(tr("닫기", "Close"), null).create();
+        heading(body, tr("1. 접근성에서 R08 선택", "1. Select R08 in Accessibility"), 16);
+        button(body, tr("접근성 열기 (1)", "Accessibility (1)"), () -> {
+            dialog.dismiss();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
+        heading(body, tr("2. 차단된 경우 ⋮ → 제한된 설정 허용", "2. If blocked: ⋮ → Allow restricted settings"), 16);
+        button(body, tr("앱 정보 (2)", "App info (2)"), () -> {
+            dialog.dismiss();
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        });
+        heading(body, tr("3. 접근성에서 R08 켜기", "3. Enable R08 in Accessibility"), 16);
+        primary(body, tr("접근성 열기 (3)", "Accessibility (3)"), () -> {
+            dialog.dismiss();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
+        dialog.show();
     }
 
     private void gestureRow(LinearLayout parent, String label, String value, Runnable action) {
@@ -674,8 +689,7 @@ public final class MainActivity extends Activity {
         };
         gestureList.setAdapter(gestureAdapter);
         shownGestures = null;
-        TextView paused = text(root, tr("진단 중에는 지정된 동작이 일시정지됩니다.",
-                "Assigned actions are paused during diagnostics."), MUTED);
+        TextView paused = text(root, tr("동작 일시정지", "Actions paused"), MUTED);
         paused.setTextSize(12);
         paused.setGravity(Gravity.CENTER);
         setContentView(root);
@@ -749,8 +763,7 @@ public final class MainActivity extends Activity {
         shownGestures = entries;
         RingInput.GestureEvent latest = entries.isEmpty() ? null : entries.get(entries.size() - 1);
         latestGesture.setText(latest == null ? tr("반지 입력 대기 중", "Waiting for input") : latest.label);
-        latestTime.setText(latest == null ? tr("반지를 탭하거나 위아래로 밀어보세요.",
-                "Tap or swipe on the ring.") : tr("마지막 제스처  ·  ", "Last gesture  ·  ") + latest.time);
+        latestTime.setText(latest == null ? "" : tr("마지막 제스처  ·  ", "Last gesture  ·  ") + latest.time);
         int top = gestureList.getFirstVisiblePosition();
         View row = gestureList.getChildAt(0);
         int offset = row == null ? 0 : row.getTop();
@@ -769,9 +782,9 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmScreenControls() {
-        new AlertDialog.Builder(this).setTitle(tr("화면 조작으로 설정할까요?", "Set up screen controls?"))
-                .setMessage(tr("위로 밀기 → 위로 드래그\n아래로 밀기 → 아래로 드래그\n한 번 탭 → 화면 가운데 탭\n두 번 탭 → 뒤로 가기",
-                        "Swipe up → Drag up\nSwipe down → Drag down\nSingle tap → Tap screen center\nDouble tap → Back"))
+        new AlertDialog.Builder(this).setTitle(tr("기본 설정 복원", "Restore defaults"))
+                .setMessage(tr("스와이프와 1·2회 탭을 기본 동작으로 복원합니다. 다른 설정은 유지됩니다.",
+                        "Reset swipes and single/double taps. Other settings stay unchanged."))
                 .setNegativeButton(tr("취소", "Cancel"), null)
                 .setPositiveButton(tr("적용", "Apply"), (dialog, which) -> {
                     settings.applyScreenControls();
@@ -782,25 +795,22 @@ public final class MainActivity extends Activity {
 
     private String timingLabel(int value) {
         return switch (value) {
-            case RingInput.TURBO_WINDOW_MS -> tr("초고속", "Ultra fast");
-            case RingInput.FAST_WINDOW_MS -> tr("빠르게", "Fast");
             case RingInput.RELAXED_WINDOW_MS -> tr("여유 있게", "Relaxed");
             case RingInput.SLOW_WINDOW_MS -> tr("느리게", "Slow");
             case RingInput.EXTRA_SLOW_WINDOW_MS -> tr("매우 느리게", "Very slow");
-            default -> tr("보통", "Balanced");
+            default -> tr("느리게", "Slow");
         };
     }
 
     private void pickGestureTiming() {
-        int[] values = {RingInput.TURBO_WINDOW_MS, RingInput.FAST_WINDOW_MS, RingInput.BALANCED_WINDOW_MS,
-                RingInput.RELAXED_WINDOW_MS, RingInput.SLOW_WINDOW_MS, RingInput.EXTRA_SLOW_WINDOW_MS};
+        int[] values = {RingInput.RELAXED_WINDOW_MS, RingInput.SLOW_WINDOW_MS, RingInput.EXTRA_SLOW_WINDOW_MS};
         String[] labels = new String[values.length];
-        int selected = 2;
+        int selected = 1;
         for (int index = 0; index < values.length; index++) {
             labels[index] = timingLabel(values[index]) + " · " + values[index] + " ms";
             if (settings.gestureWindow() == values[index]) selected = index;
         }
-        new AlertDialog.Builder(this).setTitle(tr("탭 조합 입력 간격", "Tap sequence timing"))
+        new AlertDialog.Builder(this).setTitle(tr("입력 간격", "Input timing"))
                 .setSingleChoiceItems(labels, selected, (dialog, index) -> {
                     settings.setGestureWindow(values[index]);
                     if (RingService.active != null) RingService.active.resetInput();
@@ -1052,6 +1062,7 @@ public final class MainActivity extends Activity {
             if(type==0){android.graphics.Path p=new android.graphics.Path();p.moveTo(3,10);p.lineTo(12,3);p.lineTo(21,10);p.lineTo(21,21);p.lineTo(15,21);p.lineTo(15,14);p.lineTo(9,14);p.lineTo(9,21);p.lineTo(3,21);p.close();c.drawPath(p,paint);}
             else if(type==1){c.drawLine(7,4,7,20,paint);c.drawLine(4,7,7,4,paint);c.drawLine(10,7,7,4,paint);c.drawLine(17,4,17,20,paint);c.drawLine(14,17,17,20,paint);c.drawLine(20,17,17,20,paint);}
             else if(type==2){for(int i=0;i<2;i++)for(int j=0;j<2;j++)c.drawRoundRect(3+10*i,3+10*j,11+10*i,11+10*j,2,2,paint);}
+            else if(type==4){android.graphics.Path p=new android.graphics.Path();p.moveTo(12,20);p.cubicTo(10,18,3,13,3,8);p.cubicTo(3,3,9,2,12,7);p.cubicTo(15,2,21,3,21,8);p.cubicTo(21,13,14,18,12,20);p.close();c.drawPath(p,paint);}
             else {android.graphics.Path p=new android.graphics.Path();p.moveTo(2,12);p.lineTo(6,12);p.lineTo(9,5);p.lineTo(14,19);p.lineTo(17,12);p.lineTo(22,12);c.drawPath(p,paint);}c.restore();}
         public void setAlpha(int a){paint.setAlpha(a);}public void setColorFilter(android.graphics.ColorFilter f){paint.setColorFilter(f);}public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
     }

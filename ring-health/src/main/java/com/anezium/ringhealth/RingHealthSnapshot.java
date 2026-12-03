@@ -40,6 +40,8 @@ public final class RingHealthSnapshot {
     /** Controls importing automatic sleep history; it does not enable/disable ring recording. */
     public final boolean sleepSyncEnabled;
     public final long lastSleepSyncAt;
+    public final boolean scheduledSpotEnabled;
+    public final boolean scheduledSpotPending;
     public final long lastStepSyncAt;
     public final int todaySteps;
     public final List<StepDay> stepHistory;
@@ -60,6 +62,7 @@ public final class RingHealthSnapshot {
                               String periodicSyncStatus, long lastPeriodicSyncAt,
                               long nextPeriodicSyncAt, Map<HealthMetric, Long> lastHistorySyncAt,
                               boolean sleepSyncEnabled, long lastSleepSyncAt,
+                              boolean scheduledSpotEnabled, boolean scheduledSpotPending,
                               long lastStepSyncAt, int todaySteps,
                               List<StepDayEntity> stepHistory,
                               SleepSessionEntity latestSleep, List<SleepSessionEntity> sleepHistory,
@@ -89,6 +92,8 @@ public final class RingHealthSnapshot {
         this.lastHistorySyncAt = Collections.unmodifiableMap(new EnumMap<>(lastHistorySyncAt));
         this.sleepSyncEnabled = sleepSyncEnabled;
         this.lastSleepSyncAt = lastSleepSyncAt;
+        this.scheduledSpotEnabled = scheduledSpotEnabled;
+        this.scheduledSpotPending = scheduledSpotPending;
         this.lastStepSyncAt = lastStepSyncAt;
         this.todaySteps = todaySteps;
         ArrayList<StepDay> publicStepHistory = new ArrayList<>(stepHistory.size());

@@ -19,9 +19,6 @@ import static io.github.r08remote.RemoteSettings.Gesture.*;
 final class RingInput {
     private static final int MAX_LOG_ENTRIES = 100;
     private static final int MAX_GESTURES = 12;
-    static final int TURBO_WINDOW_MS = 160;
-    static final int FAST_WINDOW_MS = 240;
-    static final int BALANCED_WINDOW_MS = 320;
     static final int RELAXED_WINDOW_MS = 420;
     static final int SLOW_WINDOW_MS = 550;
     static final int EXTRA_SLOW_WINDOW_MS = 700;
@@ -54,6 +51,8 @@ final class RingInput {
     private final Runnable finishTaps = this::flushSequence;
     private long lastDown = -1;
     private int lastCode = -1;
+    private long lastReceivedAt = -1;
+    private boolean pressReleased = true;
 
     RingInput(Handler handler, Consumer<RemoteSettings.Gesture> callback,
               Predicate<RemoteSettings.Gesture> enabled, IntSupplier window) {
@@ -144,19 +143,27 @@ final class RingInput {
         if (gesture == null) {
             return;
         }
-        boolean samePress = lastDown == event.getDownTime() && lastCode == event.getKeyCode();
+        long now = SystemClock.uptimeMillis();
+        boolean samePress = event.getDownTime() > 0 && lastDown == event.getDownTime()
+                && lastCode == event.getKeyCode() && !pressReleased && now - lastReceivedAt < 75L;
         if (event.isCanceled()) {
             if (samePress) reset();
             return;
         }
-        // Count a press once, including firmware that only sends DOWN.
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            if (lastCode == event.getKeyCode()) pressReleased = true;
+            return;
+        }
+        // Use receipt time, as upstream does; delayed or reused HID timestamps are unreliable.
         if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0 || samePress) {
             return;
         }
         lastDown = event.getDownTime();
         lastCode = event.getKeyCode();
+        lastReceivedAt = now;
+        pressReleased = false;
         handler.removeCallbacks(finishTaps);
-        sequence.accept(gesture, event.getEventTime(), window.getAsInt());
+        sequence.accept(gesture, now, window.getAsInt());
         if (sequence.hasPending()) {
             handler.postAtTime(finishTaps, sequence.deadline());
         }
@@ -171,6 +178,8 @@ final class RingInput {
         sequence.reset();
         lastDown = -1;
         lastCode = -1;
+        lastReceivedAt = -1;
+        pressReleased = true;
     }
 
     private void emit(RemoteSettings.Gesture gesture) {

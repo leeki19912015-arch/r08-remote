@@ -38,8 +38,8 @@ final class HealthAutosyncScheduler {
         schedule(context, s.periodicSyncEnabled, s.periodicSyncIntervalMinutes, s.nextPeriodicSyncAt);
         if (lock == null) return;
         if (s.syncing) syncSeen = true;
-        if (!s.periodicSyncEnabled || (syncSeen && !s.syncing)
-                || (!s.syncing && s.nextPeriodicSyncAt > System.currentTimeMillis() + 60_000L)) {
+        if (!s.periodicSyncEnabled || (!s.scheduledSpotPending && ((syncSeen && !s.syncing)
+                || (!s.syncing && s.nextPeriodicSyncAt > System.currentTimeMillis() + 60_000L)))) {
             finishWake();
         }
     }
@@ -72,18 +72,19 @@ final class HealthAutosyncScheduler {
         finishWake();
         if (!RingHealthBackend.savedPeriodicSyncEnabled(context)) return;
         if (!RingHealthRuntime.hasPermissions(context)) return;
+        long timeoutMs = RingHealthBackend.savedScheduledSpotEnabled(context) ? 300_000L : 120_000L;
         PowerManager power = context.getSystemService(PowerManager.class);
         if (power != null) {
             lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "r08:health-sync");
             lock.setReferenceCounted(false);
-            lock.acquire(120_000L);
+            lock.acquire(timeoutMs);
         }
         syncSeen = false;
         if (!RingHealthRuntime.beginAlarm(context)) {
             finishWake();
             return;
         }
-        MAIN.postDelayed(timeout, 120_000L);
+        MAIN.postDelayed(timeout, timeoutMs);
         // A missed snapshot or interrupted process still leaves another bounded opportunity.
         restore(context);
     }

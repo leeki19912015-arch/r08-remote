@@ -92,7 +92,7 @@ public final class GestureSequenceTest {
     @Test public void expiredTapCannotBecomeCombo() {
         Fixture f = new Fixture(TAP, UP, TAP_UP);
         f.input(TAP, 0);
-        f.input(UP, WINDOW);
+        f.input(UP, Math.max(500, WINDOW + GestureSequence.COMBO_EXTRA_MS));
         assertEquals(List.of(TAP, UP), f.emitted);
     }
 
@@ -101,6 +101,29 @@ public final class GestureSequenceTest {
         f.input(TAP, 0);
         assertEquals(List.of(TAP), f.emitted);
         assertFalse(f.recognizer.hasPending());
+    }
+
+    @Test public void slowerTapSwipeGetsSeparateWindow() {
+        Fixture f = new Fixture(TAP, UP, TAP_UP);
+        f.input(TAP, 0);
+        f.input(UP, 450);
+        assertEquals(List.of(TAP_UP), f.emitted);
+    }
+
+    @Test public void bounceDoesNotTurnSingleIntoDouble() {
+        Fixture f = new Fixture(TAP, DOUBLE);
+        f.input(TAP, 0);
+        f.input(TAP, 45);
+        f.recognizer.flush();
+        assertEquals(List.of(TAP), f.emitted);
+    }
+
+    @Test public void slowDoubleTapSwipeKeepsPrefix() {
+        Fixture f = new Fixture(TAP, DOUBLE, DOWN, DOUBLE_TAP_DOWN);
+        f.recognizer.accept(TAP, 0, 550);
+        f.recognizer.accept(TAP, 480, 550);
+        f.recognizer.accept(DOWN, 1100, 550);
+        assertEquals(List.of(DOUBLE_TAP_DOWN), f.emitted);
     }
 
     @Test public void resetDropsPendingInputsWithoutExecution() {

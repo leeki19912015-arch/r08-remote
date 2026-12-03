@@ -38,6 +38,7 @@ import java.io.OutputStream;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -52,15 +53,23 @@ public final class HealthActivity extends Activity {
     private static final long MAX_IMPORT = 25L * 1024L * 1024L;
     private static final Executor FILES = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable redraw = this::render;
+    private boolean redrawQueued;
+    private final Runnable redraw = () -> { redrawQueued = false; render(); };
     private final Consumer<RingHealthSnapshot> listener = s -> {
         snapshot = s;
-        main.removeCallbacks(redraw);
-        main.postDelayed(redraw, 80L);
+        // Coalesce notifications without rebuilding the Activity or delaying indefinitely.
+        if (!redrawQueued) {
+            redrawQueued = true;
+            main.postDelayed(redraw, 120L);
+        }
     };
     private RingHealthSnapshot snapshot;
     private ScrollView page;
     private LinearLayout content;
+    private final EnumMap<HealthMetric, MetricTile> metricTiles = new EnumMap<>(HealthMetric.class);
+    private TextView autoSummary, connectionLabel, batteryLabel, activityStatus, stepsValue, stepsDate, sleepValue, sleepDate;
+    private Button enableAll, disableAll, stopMeasurement, syncNow;
+    private AlertDialog detailsDialog;
     private int bg, cardColor, ink, muted, accent, onAccent, line;
     private boolean dark, visible, backupBusy;
 
@@ -96,6 +105,7 @@ public final class HealthActivity extends Activity {
     @Override protected void onPause() {
         visible = false;
         main.removeCallbacks(redraw);
+        redrawQueued = false;
         RingHealthRuntime.removeListener(listener);
         RingHealthRuntime.uiActive(this, false);
         super.onPause();
@@ -124,36 +134,318 @@ public final class HealthActivity extends Activity {
 
     private void render() {
         if (!visible || isFinishing() || isDestroyed()) return;
-        int offset = page == null ? 0 : page.getScrollY();
+        if (page == null) buildDashboard();
+        updateDashboard();
+    }
+
+    private void buildDashboard() {
         LinearLayout root = vertical();
         root.setBackgroundColor(bg);
+        root.setPadding(dp(16), 0, dp(16), 0);
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(6), dp(16), dp(6));
-        Button back = button(header, tr("뒤로", "Back"), this::finish, false);
-        back.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(44)));
-        TextView title = text(header, tr("건강", "Health"), ink, 25, true);
-        title.setPadding(dp(12), 0, 0, 0);
+        Button back = toolbarButton("‹", this::finish);
+        back.setTextSize(26);
+        back.setContentDescription(tr("뒤로", "Back"));
+        header.addView(back, dp(48), dp(48));
+        TextView title = new TextView(this);
+        title.setText(tr("건강", "Health"));
+        title.setTextColor(ink);
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setAccessibilityHeading(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button tools = toolbarButton(tr("설정", "Settings"), () -> openDetails(tr("건강 설정", "Health settings"), () -> {
+            renderConnection(); renderSync(); renderBackup();
+        }));
+        header.addView(tools, -2, dp(48));
         root.addView(header, -1, -2);
 
         page = new ScrollView(this);
         page.setFillViewport(true);
+        page.setVerticalScrollBarEnabled(false);
         content = vertical();
-        content.setPadding(dp(16), 0, dp(16), dp(24));
+        content.setPadding(0, dp(8), 0, dp(24));
         page.addView(content, -1, -2);
         root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
 
-        renderConnection();
-        renderMeasurements();
-        renderSteps();
-        renderSleep();
-        renderSync();
-        renderBackup();
-        text(content, tr("건강 관리 참고용이며 의료 진단용이 아닙니다. 착용 상태와 펌웨어에 따라 측정값이 달라질 수 있습니다.",
-                "For wellness only, not medical diagnosis. Readings depend on fit and firmware."), muted, 12, false);
-        ScrollView rendered = page;
-        rendered.post(() -> rendered.scrollTo(0, offset));
+        LinearLayout auto = card(tr("자동 기록", "Automatic tracking"));
+        autoSummary = text(auto, "—", muted, 13, false);
+        LinearLayout switches = horizontal(auto);
+        enableAll = compactButton(switches, tr("모두 켜기", "Enable all"), () -> configureAll(true), true);
+        disableAll = compactButton(switches, tr("모두 끄기", "Disable all"), () -> configureAll(false), false);
+
+        LinearLayout connection = card("");
+        LinearLayout statusRow = horizontal(connection);
+        connectionLabel = new TextView(this);
+        connectionLabel.setTextColor(accent);
+        connectionLabel.setTextSize(13);
+        connectionLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        statusRow.addView(connectionLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        batteryLabel = new TextView(this);
+        batteryLabel.setTextColor(muted);
+        batteryLabel.setTextSize(13);
+        statusRow.addView(batteryLabel, -2, -2);
+        connection.setOnClickListener(v -> openDetails(tr("반지", "Ring"), this::renderConnection));
+        LinearLayout status = card("");
+        activityStatus = text(status, "", ink, 14, true);
+        LinearLayout statusButtons = horizontal(status);
+        syncNow = compactButton(statusButtons, tr("동기화", "Sync"), () -> backend().synchronizeToday(), false);
+        stopMeasurement = compactButton(statusButtons, tr("측정 중지", "Stop"), () -> backend().cancelMeasurement("Cancelled"), false);
+
+        text(content, tr("오늘", "Today"), ink, 19, true);
+        HealthMetric[] order = {HealthMetric.HEART_RATE, HealthMetric.SPO2, HealthMetric.TEMPERATURE, HealthMetric.HRV, HealthMetric.STRESS};
+        LinearLayout row = null;
+        for (int i = 0; i < order.length; i++) {
+            if (i % 2 == 0) row = tileRow();
+            HealthMetric metric = order[i];
+            LinearLayout tile = tile(row, i % 2 == 1);
+            metricTiles.put(metric, new MetricTile(tile, metric));
+        }
+        LinearLayout steps = tile(row, true);
+        sectionLabel(steps, tr("걸음 수", "Steps"), 0xff6ba65f);
+        stepsValue = text(steps, "—", ink, 28, true);
+        stepsDate = text(steps, "—", muted, 12, false);
+        Button stepsDetails = button(steps, tr("기록", "History") + "  ›", () -> openDetails(tr("걸음 수", "Steps"), this::renderSteps), false);
+        stepsDetails.setTextSize(13);
+        LinearLayout sleep = card("");
+        sectionLabel(sleep, tr("수면", "Sleep"), 0xff9085d8);
+        sleepValue = text(sleep, "—", ink, 28, true);
+        sleepDate = text(sleep, "—", muted, 12, false);
+        button(sleep, tr("수면 분석", "Sleep details") + "  ›", () -> openDetails(tr("수면", "Sleep"), this::renderSleep), false);
+        TextView disclaimer = text(content, tr("건강 관리 참고용 · 의료 진단용 아님", "Wellness only · Not for diagnosis"), muted, 11, false);
+        disclaimer.setGravity(Gravity.CENTER);
+        setContentView(root); // Only once for this Activity instance.
+    }
+
+    private void updateDashboard() {
+        RingHealthSnapshot s = snapshot;
+        boolean ready = ready();
+        boolean busy = s != null && (s.syncing || s.activeMeasurement != null
+                || s.autoMeasurementSettings.updating || s.scheduledSpotPending);
+        boolean measurement = s != null && s.activeMeasurement != null;
+        int nativeLoaded = 0, nativeOn = 0;
+        if (s != null) for (HealthMetric metric : HealthMetric.values()) {
+            if (!metric.hasAutoSettings()) continue;
+            AutoMeasurementSettings.MetricSetting setting = s.autoMeasurementSettings.forMetric(metric);
+            if (setting.loaded()) { nativeLoaded++; if (setting.enabled()) nativeOn++; }
+        }
+        String auto = s == null ? tr("반지 연결 필요", "Connect ring") :
+                s.autoMeasurementSettings.updating ? tr("설정 적용 중…", "Applying settings…") :
+                tr("반지 자동 ", "Ring auto ") + nativeOn + "/" + nativeLoaded
+                        + "  ·  " + tr("예약 측정 ", "Scheduled ") + (s.scheduledSpotEnabled && s.periodicSyncEnabled ? tr("켜짐", "On") : tr("꺼짐", "Off"))
+                        + "\n" + tr("기록 동기화 ", "History sync ") + (s.periodicSyncEnabled ? tr("켜짐", "On") : tr("꺼짐", "Off"));
+        if (s != null && (s.autoMeasurementSettings.status.startsWith("Failed")
+                || s.autoMeasurementSettings.status.contains("mismatch") || s.autoMeasurementSettings.status.startsWith("Unavailable")))
+            auto += "\n" + tr("일부 설정 적용 실패 · 다시 시도", "Some settings failed · Retry");
+        setText(autoSummary, auto);
+        boolean allOn = s != null && nativeLoaded == nativeOn
+                && s.periodicSyncEnabled && s.sleepSyncEnabled && s.scheduledSpotEnabled;
+        boolean allOff = s != null && nativeOn == 0 && !s.periodicSyncEnabled && !s.scheduledSpotEnabled && !s.sleepSyncEnabled;
+        enabled(enableAll, ready && !busy && !allOn);
+        enabled(disableAll, ready && !busy && !allOff);
+        setText(connectionLabel, connection());
+        setText(batteryLabel, s == null || s.batteryPercent < 0 ? "— %" :
+                s.batteryPercent + "%" + (s.batteryCharging ? " ⚡" : ""));
+        setText(activityStatus, measurement ? metricName(s.activeMeasurement) + " · " +
+                (s.scheduledSpotPending ? tr("예약 측정 중", "Scheduled measurement") : tr("측정 중", "Measuring"))
+                : s != null && s.syncing ? tr("동기화 중", "Syncing")
+                : s != null && s.autoMeasurementSettings.updating ? tr("설정 중", "Applying")
+                : s != null && s.scheduledSpotPending ? tr("예약 측정 준비", "Scheduled measurement pending")
+                : measurementResult(s));
+        enabled(syncNow, ready && !busy);
+        enabled(stopMeasurement, measurement);
+        for (HealthMetric metric : metricTiles.keySet()) {
+            MetricTile tile = metricTiles.get(metric);
+            HealthSample sample = s == null ? null : s.latest.get(metric);
+            setText(tile.reading, sample == null ? "—" : value(metric, sample.value()));
+            setText(tile.timestamp, sample == null ? tr("기록 없음", "No data") : date(sample.observedAtEpochMs()));
+            enabled(tile.measure, ready && !busy && s.capabilities.supportsManual(metric));
+            setText(tile.measure, measurement && s.activeMeasurement == metric ? tr("측정 중", "Measuring") : tr("측정", "Measure"));
+            tile.spark.update(s == null ? List.of() : s.history, metric);
+        }
+        boolean stepKnown = s != null && (s.lastStepSyncAt > 0 || !s.stepHistory.isEmpty());
+        setText(stepsValue, stepKnown ? String.format(Locale.getDefault(), "%,d", s.todaySteps) : "—");
+        setText(stepsDate, stepKnown ? tr("오늘 걸음", "Today's steps") : tr("기록 없음", "No data"));
+        SleepSession sleep = s == null ? null : s.latestSleep;
+        setText(sleepValue, sleep == null ? "—" : duration(sleep.totalSleepMinutes()));
+        setText(sleepDate, sleep == null ? tr("기록 없음", "No data") : date(sleep.startEpochMs()));
+    }
+
+    private String measurementResult(RingHealthSnapshot s) {
+        if (s == null) return tr("연결 대기", "Waiting");
+        String status = s.measurementStatus;
+        if ("Success".equals(status)) return tr("측정 완료", "Measurement complete");
+        if ("Not worn".equals(status)) return tr("반지 착용 확인", "Check ring fit");
+        if ("Timeout".equals(status)) return tr("측정 시간 초과", "Measurement timed out");
+        if ("Disconnected".equals(status)) return tr("연결 끊김", "Disconnected");
+        if ("Cancelled".equals(status)) return tr("측정 중지됨", "Measurement stopped");
+        if ("Busy".equals(status)) return tr("반지 사용 중", "Ring busy");
+        if ("Unsupported".equals(status)) return tr("지원하지 않는 측정", "Unsupported measurement");
+        if (status != null && status.startsWith("Error")) return tr("측정 오류", "Measurement error");
+        return s.lastPeriodicSyncAt > 0 ? tr("최근 동기화 ", "Last sync ") + date(s.lastPeriodicSyncAt) : tr("측정 대기", "Ready to measure");
+    }
+
+    private void configureAll(boolean on) {
+        Runnable apply = () -> {
+            enabled(enableAll, false); enabled(disableAll, false);
+            backend().setAllAutoMeasurements(on);
+        };
+        if (on) new AlertDialog.Builder(this).setTitle(tr("자동 기록 켜기", "Enable automatic tracking"))
+                .setMessage(tr("심박·산소·온도 자동 측정과 기록 동기화, HRV·스트레스 앱 예약 측정을 켭니다. 예약 측정은 반지 연결 및 착용이 필요하며 배터리를 더 사용할 수 있습니다.",
+                        "Enable ring auto readings, history sync and app-scheduled HRV/stress. Scheduled readings need a connected, worn ring and may use more battery."))
+                .setNegativeButton(tr("취소", "Cancel"), null).setPositiveButton(tr("켜기", "Enable"), (dialog, which) -> apply.run()).show();
+        else apply.run();
+    }
+
+    private void requestMeasurement(HealthMetric metric) {
+        if (!ready()) return;
+        for (MetricTile tile : metricTiles.values()) enabled(tile.measure, false);
+        backend().measure(metric);
+    }
+
+    private void openDetails(String title, Runnable build) {
+        if (detailsDialog != null) detailsDialog.dismiss();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout body = vertical();
+        body.setPadding(dp(12), dp(8), dp(12), dp(8));
+        scroll.addView(body, -1, -2);
+        LinearLayout dashboard = content;
+        content = body;
+        try { build.run(); } finally { content = dashboard; }
+        detailsDialog = new AlertDialog.Builder(this).setTitle(title).setView(scroll)
+                .setPositiveButton(tr("닫기", "Close"), null).create();
+        detailsDialog.show();
+    }
+
+    private void closeDetails() { if (detailsDialog != null) { detailsDialog.dismiss(); detailsDialog = null; } }
+    private void setText(TextView view, String text) {
+        if (!android.text.TextUtils.equals(view.getText(), text)) view.setText(text);
+    }
+    private void enabled(Button b, boolean state) {
+        if (b.isEnabled() != state) b.setEnabled(state);
+        b.setAlpha(state ? 1f : .48f);
+    }
+    private LinearLayout horizontal(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        parent.addView(row, -1, -2); return row;
+    }
+    private LinearLayout tileRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setBaselineAligned(false);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(12);
+        content.addView(row, p);
+        return row;
+    }
+    private LinearLayout tile(LinearLayout row, boolean right) {
+        LinearLayout tile = vertical();
+        tile.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tile.setBackground(rounded(cardColor, 18));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
+        if (right) p.setMarginStart(dp(10));
+        row.addView(tile, p);
+        return tile;
+    }
+    private void sectionLabel(LinearLayout parent, String title, int color) {
+        LinearLayout row = horizontal(parent);
+        View dot = new View(this); dot.setBackground(rounded(color, 5));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(8), dp(8)); p.setMarginEnd(dp(7));
+        row.addView(dot, p);
+        TextView label = new TextView(this); label.setText(title); label.setTextColor(ink);
+        label.setTextSize(14); label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+    private Button compactButton(LinearLayout row, String label, Runnable action, boolean primary) {
+        Button b = new Button(this);
+        b.setAllCaps(false); b.setTextSize(13); b.setText(label);
+        b.setTextColor(primary ? onAccent : ink);
+        b.setBackground(rounded(primary ? accent : line, 12)); b.setStateListAnimator(null);
+        b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(dp(6), 0, dp(6), 0);
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1); p.topMargin = dp(8);
+        if (row.getChildCount() > 0) p.setMarginStart(dp(8));
+        row.addView(b, p); return b;
+    }
+    private Button toolbarButton(String label, Runnable action) {
+        Button b = new Button(this); b.setAllCaps(false); b.setText(label); b.setTextSize(14);
+        b.setTextColor(accent); b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48)); b.setMinimumWidth(dp(48));
+        b.setPadding(dp(8), 0, dp(8), 0); b.setStateListAnimator(null);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x22555555), null, rounded(cardColor, 12)));
+        b.setOnClickListener(v -> action.run()); return b;
+    }
+    private int metricColor(HealthMetric metric) {
+        return switch (metric) {
+            case HEART_RATE -> 0xffe66c79;
+            case SPO2 -> 0xff559bd3;
+            case TEMPERATURE -> 0xffdb9c52;
+            case HRV -> 0xff927ed5;
+            case STRESS -> 0xff5da99a;
+        };
+    }
+    private final class MetricTile {
+        final TextView reading, timestamp;
+        final Button measure;
+        final Sparkline spark;
+        MetricTile(LinearLayout tile, HealthMetric metric) {
+            String name = metric == HealthMetric.HRV ? "HRV" : metricName(metric);
+            sectionLabel(tile, name, metricColor(metric));
+            LinearLayout values = horizontal(tile);
+            reading = new TextView(HealthActivity.this); reading.setTextColor(ink);
+            reading.setTypeface(Typeface.DEFAULT, Typeface.BOLD); reading.setTextSize(28);
+            reading.setMaxLines(1); reading.setText("—");
+            values.addView(reading, -2, -2);
+            TextView unitLabel = new TextView(HealthActivity.this); unitLabel.setTextColor(muted); unitLabel.setTextSize(12);
+            unitLabel.setText(" " + unit(metric)); values.addView(unitLabel, -2, -2);
+            timestamp = text(tile, "—", muted, 11, false);
+            timestamp.setMaxLines(1);
+            spark = new Sparkline(metricColor(metric));
+            tile.addView(spark, -1, dp(36));
+            measure = button(tile, tr("측정", "Measure"), () -> requestMeasurement(metric), true);
+            measure.setTextSize(13);
+            Button details = button(tile, tr("기록", "History") + "  ›",
+                    () -> openDetails(metricName(metric), () -> renderMetricDetails(metric)), false);
+            details.setTextSize(12);
+        }
+    }
+    private final class Sparkline extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int color;
+        private List<HealthSample> previous = List.of();
+        private double[] values = new double[0];
+        Sparkline(int color) { super(HealthActivity.this); this.color = color; }
+        void update(List<HealthSample> samples, HealthMetric metric) {
+            if (previous.equals(samples)) return;
+            previous = samples;
+            ArrayList<HealthSample> selected = new ArrayList<>();
+            long cutoff = System.currentTimeMillis() - CHART_WINDOW;
+            for (HealthSample sample : samples) if (sample.metric() == metric
+                    && sample.observedAtEpochMs() >= cutoff && Double.isFinite(sample.value())) selected.add(sample);
+            selected.sort(Comparator.comparingLong(HealthSample::observedAtEpochMs));
+            int start = Math.max(0, selected.size() - 32);
+            values = new double[selected.size() - start];
+            for (int i = 0; i < values.length; i++) values[i] = selected.get(i + start).value();
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            paint.setColor(line); paint.setStrokeWidth(dp(1));
+            c.drawLine(0, getHeight() / 2f, getWidth(), getHeight() / 2f, paint);
+            if (values.length == 0) return;
+            double low = values[0], high = values[0];
+            for (double value : values) { low = Math.min(low, value); high = Math.max(high, value); }
+            if (high == low) { high += 1; low -= 1; }
+            paint.setColor(color); paint.setStrokeWidth(dp(2)); paint.setStrokeCap(Paint.Cap.ROUND);
+            float px = 0, py = 0;
+            for (int i = 0; i < values.length; i++) {
+                float x = dp(3) + (getWidth() - dp(6)) * i / (float)Math.max(1, values.length - 1);
+                float y = dp(4) + (getHeight() - dp(8)) * (float)((high - values[i]) / (high - low));
+                if (i > 0) c.drawLine(px, py, x, y, paint);
+                else c.drawCircle(x, y, dp(2), paint);
+                px = x; py = y;
+            }
+        }
     }
 
     private void renderConnection() {
@@ -201,22 +493,15 @@ public final class HealthActivity extends Activity {
         };
     }
 
-    private void renderMeasurements() {
+    private void renderMetricDetails(HealthMetric metric) {
         RingHealthSnapshot s = snapshot;
-        boolean busy = s != null && (s.syncing || s.activeMeasurement != null || s.autoMeasurementSettings.updating);
-        if (s != null && s.activeMeasurement != null) {
-            LinearLayout c = card(tr("측정 중", "Measuring"));
-            text(c, metricName(s.activeMeasurement) + " · " + s.measurementStatus, ink, 16, true);
-            text(c, tr("반지를 착용한 상태에서 움직이지 마세요.", "Keep the ring on and remain still."), muted, 13, false);
-            button(c, tr("측정 중지", "Stop measurement"), () -> backend().cancelMeasurement("Cancelled"), false);
-        }
-        for (HealthMetric metric : HealthMetric.values()) {
+        boolean busy = s != null && (s.syncing || s.activeMeasurement != null || s.autoMeasurementSettings.updating || s.scheduledSpotPending);
             LinearLayout c = card(metricName(metric));
             HealthSample latest = s == null ? null : s.latest.get(metric);
             text(c, latest == null ? "—" : value(metric, latest.value()) + " " + unit(metric), ink, 30, true);
             if (latest != null) {
                 text(c, date(latest.observedAtEpochMs()) + " · "
-                        + (latest.source() == HealthSample.Source.MANUAL ? tr("수동", "Manual") : tr("자동", "Automatic")), muted, 12, false);
+                        + (latest.source() == HealthSample.Source.MANUAL ? tr("수동", "Manual") : latest.source() == HealthSample.Source.SCHEDULED ? tr("앱 예약", "App scheduled") : tr("자동", "Automatic")), muted, 12, false);
             } else {
                 text(c, tr("측정 기록 없음", "No measurements"), muted, 12, false);
             }
@@ -237,13 +522,13 @@ public final class HealthActivity extends Activity {
                 c.addView(new Trend(xs, ys, since, System.currentTimeMillis()), -1, dp(112));
                 button(c, tr("측정 기록", "History"), () -> showHistory(metric, samples), false);
             } else text(c, tr("차트 데이터 없음", "No chart data"), muted, 12, false);
-            Button measure = button(c, tr("지금 측정", "Measure now"), () -> backend().measure(metric), true);
+            Button measure = button(c, tr("지금 측정", "Measure now"), () -> { closeDetails(); requestMeasurement(metric); }, true);
             measure.setEnabled(ready() && !busy && s.capabilities.supportsManual(metric));
             if (metric.hasAutoSettings()) {
                 AutoMeasurementSettings.MetricSetting setting = s == null
                         ? AutoMeasurementSettings.UNKNOWN : s.autoMeasurementSettings.forMetric(metric);
                 toggle(c, tr("반지 자동 측정", "Ring automatic measurement"),
-                        setting.enabled(), ready() && !busy && setting.loaded(), enabled -> backend().setAutoMeasurement(metric, enabled));
+                        setting.enabled(), ready() && !busy && setting.loaded(), enabled -> { backend().setAutoMeasurement(metric, enabled); closeDetails(); });
                 if (setting.loaded()) {
                     text(c, tr("측정 간격: ", "Measurement interval: ") + setting.intervalMinutes() + tr("분", " min"), muted, 12, false);
                     if (metric == HealthMetric.HEART_RATE) {
@@ -252,9 +537,19 @@ public final class HealthActivity extends Activity {
                     }
                 }
             } else {
-                text(c, tr("지원되는 수동 측정 및 저장 기록", "Manual measurements and saved history"), muted, 12, false);
+                text(c, tr("반지 자체 자동 기록 미지원 · 앱 예약 측정 가능", "No native interval recording · App scheduling available"), muted, 12, false);
+                if (s != null) toggle(c, tr("HRV·스트레스 예약 측정", "Scheduled HRV & stress"),
+                        s.scheduledSpotEnabled, ready() && !busy, enabled -> { closeDetails(); setScheduledSpot(enabled); });
             }
-        }
+    }
+
+    private void setScheduledSpot(boolean on) {
+        if (!on) { backend().setScheduledSpotEnabled(false); return; }
+        new AlertDialog.Builder(this).setTitle(tr("앱 예약 측정", "App-scheduled readings"))
+                .setMessage(tr("자동 동기화 간격에 맞춰 연결·착용 중일 때 HRV와 스트레스 측정을 시도합니다. 배터리를 더 사용할 수 있습니다.",
+                        "Attempt HRV and stress readings at sync intervals while the ring is connected and worn. May increase battery use."))
+                .setNegativeButton(tr("취소", "Cancel"), null)
+                .setPositiveButton(tr("켜기", "Enable"), (dialog, which) -> backend().setScheduledSpotEnabled(true)).show();
     }
 
     private void heartInterval(AutoMeasurementSettings.MetricSetting setting) {
@@ -268,7 +563,7 @@ public final class HealthActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(tr("심박 측정 간격", "Heart-rate interval"))
                 .setSingleChoiceItems(labels, selected, (dialog, index) -> {
                     dialog.dismiss();
-                    backend().setHeartRateInterval(intervals[index]);
+                    backend().setHeartRateInterval(intervals[index]); closeDetails();
                 }).setNegativeButton(tr("취소", "Cancel"), null).show();
     }
 
@@ -343,7 +638,7 @@ public final class HealthActivity extends Activity {
             showText(tr("수면 기록", "Sleep history"), out.toString());
         }, false);
         if (s != null) toggle(c, tr("수면 기록 가져오기", "Import sleep history"), s.sleepSyncEnabled,
-                RingHealthRuntime.hasPermissions(this), enabled -> backend().setSleepSyncEnabled(enabled));
+                RingHealthRuntime.hasPermissions(this), enabled -> { backend().setSleepSyncEnabled(enabled); closeDetails(); });
     }
 
     private void renderSync() {
@@ -357,7 +652,9 @@ public final class HealthActivity extends Activity {
         sync.setEnabled(ready() && !s.syncing && s.activeMeasurement == null && !s.autoMeasurementSettings.updating);
         if (s != null) {
             toggle(c, tr("자동 기록 동기화", "Automatic history sync"), s.periodicSyncEnabled,
-                    RingHealthRuntime.hasPermissions(this), enabled -> backend().setPeriodicSyncEnabled(enabled));
+                    RingHealthRuntime.hasPermissions(this), enabled -> { backend().setPeriodicSyncEnabled(enabled); closeDetails(); });
+            toggle(c, tr("HRV·스트레스 예약 측정", "Scheduled HRV & stress"), s.scheduledSpotEnabled,
+                    RingHealthRuntime.hasPermissions(this), enabled -> { closeDetails(); setScheduledSpot(enabled); });
             Button interval = button(c, tr("동기화 간격 ", "Sync interval ") + s.periodicSyncIntervalMinutes + tr("분", " min"),
                     () -> periodicInterval(s.periodicSyncIntervalMinutes), false);
             interval.setEnabled(RingHealthRuntime.hasPermissions(this));
@@ -375,24 +672,23 @@ public final class HealthActivity extends Activity {
         for(int i=0;i<values.length;i++) { labels[i] = values[i] + tr("분", " min"); if(values[i]==selectedMinutes) selected=i; }
         new AlertDialog.Builder(this).setTitle(tr("자동 동기화 간격", "Autosync interval"))
                 .setSingleChoiceItems(labels, selected, (dialog, index) -> {
-                    dialog.dismiss(); backend().setPeriodicSyncInterval(values[index]);
+                    dialog.dismiss(); backend().setPeriodicSyncInterval(values[index]); closeDetails();
                 }).setNegativeButton(tr("취소", "Cancel"), null).show();
     }
 
     private void renderBackup() {
         LinearLayout c = card(tr("기록 백업", "Data backup"));
-        text(c, tr("센서 측정 기록 JSON을 선택한 위치로 내보내거나 가져옵니다. 걸음 및 수면 기록은 원본 백업 형식에 포함되지 않습니다. 건강 정보는 앱 내부에 저장됩니다.",
-                "Export or import sensor-sample JSON using a location you choose. The upstream backup excludes steps and sleep. Records stay in local app storage."), muted, 13, false);
+        text(c, tr("센서 기록 JSON · 걸음·수면 제외", "Sensor JSON · Excludes steps and sleep"), muted, 13, false);
         Button export = button(c, tr("측정 기록 내보내기", "Export measurements"), () -> {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .putExtra(Intent.EXTRA_TITLE, "r08-health-" + System.currentTimeMillis() + ".json");
-            startActivityForResult(intent, EXPORT);
+            closeDetails(); startActivityForResult(intent, EXPORT);
         }, false);
         export.setEnabled(!backupBusy);
         Button restore = button(c, tr("측정 기록 가져오기", "Import measurements"), () -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(intent, IMPORT);
+            closeDetails(); startActivityForResult(intent, IMPORT);
         }, false);
         restore.setEnabled(!backupBusy);
     }
@@ -547,7 +843,7 @@ public final class HealthActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.bottomMargin = dp(12);
         content.addView(c, p);
-        text(c, name, ink, 18, true);
+        if (!name.isEmpty()) text(c, name, ink, 18, true);
         return c;
     }
     private TextView text(LinearLayout parent, String label, int color, int size, boolean bold) {
@@ -561,6 +857,7 @@ public final class HealthActivity extends Activity {
     private Button button(LinearLayout parent, String label, Runnable action, boolean primary) {
         Button b = new Button(this);
         b.setAllCaps(false); b.setText(label); b.setTextColor(primary ? onAccent : ink);
+        b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(dp(6), 0, dp(6), 0);
         b.setBackground(rounded(primary ? accent : line, 12)); b.setStateListAnimator(null);
         b.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(46)); p.topMargin = dp(8);

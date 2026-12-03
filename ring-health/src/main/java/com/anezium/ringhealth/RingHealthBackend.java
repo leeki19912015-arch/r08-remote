@@ -177,6 +177,15 @@ public class RingHealthBackend {
     private String autoSettingsStatus = "Waiting for ring";
     private ControlRequest activeControl;
     private HealthMetric activeMeasurement;
+    // Host-side scheduling uses the existing manual measurement protocol; it is not a firmware history mode.
+    private static final String PREF_SPOT_ENABLED = "scheduled_spot_enabled";
+    private static final String PREF_SPOT_LAST = "scheduled_spot_last_attempt";
+    private boolean scheduledSpotEnabled;
+    private boolean scheduledSpotActive;
+    private final ArrayDeque<HealthMetric> scheduledSpots = new ArrayDeque<>();
+    private final ArrayDeque<HealthMetric> autoBatch = new ArrayDeque<>();
+    private Boolean autoBatchTarget;
+    private long measurementGeneration;
     private int measurementLastRaw;
     private int measurementFinalizeAttempts;
     private String measurementStatus = "Idle";
@@ -401,6 +410,7 @@ public class RingHealthBackend {
         periodicSyncQueue = new PendingPeriodicSyncQueue(
                 preferences.getBoolean(PREF_PERIODIC_SYNC_PENDING, false));
         sleepSyncEnabled = preferences.getBoolean(PREF_SLEEP_SYNC_ENABLED, true);
+        scheduledSpotEnabled = preferences.getBoolean(PREF_SPOT_ENABLED, false);
         lastSleepSyncAt = preferences.getLong(PREF_SLEEP_SYNC_LAST, 0L);
         lastStepSyncAt = preferences.getLong(PREF_STEP_SYNC_LAST, 0L);
         lastStepHistoryEpochDay = preferences.getLong(PREF_STEP_HISTORY_DAY, Long.MIN_VALUE);
@@ -441,7 +451,6 @@ public class RingHealthBackend {
     public void stop() {
         worker.post(() -> {
             started = false;
-            worker.removeCallbacksAndMessages(null);
             resetReconnectWindow();
             stopScan();
             if (receiverRegistered) {
@@ -454,9 +463,8 @@ public class RingHealthBackend {
             if (gatt != null) {
                 try { gatt.disconnect(); } catch (RuntimeException ignored) {}
             }
-            closeGatt();
-            gattConnected = false;
-            notificationsReady = false;
+            handleDisconnected("Stopped by host");
+            worker.removeCallbacksAndMessages(null);
             setState(ConnectionState.DISCONNECTED_RETRYING, "Stopped by host");
         });
     }
@@ -465,6 +473,94 @@ public class RingHealthBackend {
 
     public void measure(HealthMetric metric) {
         worker.post(() -> startMeasurement(metric));
+    }
+
+    /** Apply the supported native automatic settings sequentially, verifying each write. */
+    public void setAllAutoMeasurements(boolean enabled) {
+        worker.post(() -> {
+            if (connectionState != ConnectionState.READY || !gattConnected || !notificationsReady
+                    || syncing || activeMeasurement != null || autoSettingsUpdating || autoBatchTarget != null) {
+                autoSettingsStatus = "Unavailable while busy or disconnected";
+                publishSnapshot();
+                return;
+            }
+            autoBatch.clear();
+            autoBatchTarget = enabled;
+            for (HealthMetric metric : HealthMetric.values()) {
+                AutoMeasurementSettings.MetricSetting setting = autoSettingFor(metric);
+                if (metric.hasAutoSettings() && setting.loaded() && setting.enabled() != enabled) autoBatch.add(metric);
+            }
+            autoSettingsStatus = "Applying automatic settings";
+            publishSnapshot();
+            drainControlQueue();
+        });
+    }
+
+    public static boolean savedScheduledSpotEnabled(Context context) {
+        return healthPreferences(context).getBoolean(PREF_SPOT_ENABLED, false);
+    }
+
+    public void setScheduledSpotEnabled(boolean enabled) {
+        worker.post(() -> {
+            setScheduledSpotInternal(enabled);
+            if (enabled && !periodicSyncEnabled) configurePeriodicSync(true, periodicSyncIntervalMinutes);
+            publishSnapshot();
+        });
+    }
+
+    private void setScheduledSpotInternal(boolean enabled) {
+        scheduledSpotEnabled = enabled;
+        preferences.edit().putBoolean(PREF_SPOT_ENABLED, enabled).apply();
+        if (!enabled) scheduledSpots.clear();
+    }
+
+    private boolean advanceAutoBatch() {
+        if (autoBatchTarget == null || autoSettingsUpdating || syncing || activeMeasurement != null
+                || connectionState != ConnectionState.READY) return false;
+        boolean enabled = autoBatchTarget;
+        HealthMetric metric = autoBatch.poll();
+        if (metric == null) {
+            autoBatchTarget = null;
+            sleepSyncEnabled = enabled;
+            preferences.edit().putBoolean(PREF_SLEEP_SYNC_ENABLED, enabled).apply();
+            setScheduledSpotInternal(enabled);
+            autoSettingsStatus = "Automatic settings applied";
+            configurePeriodicSync(enabled, periodicSyncIntervalMinutes);
+            publishSnapshot();
+            return true;
+        }
+        AutoMeasurementSettings.MetricSetting setting = autoSettingFor(metric);
+        int interval = setting.intervalMinutes();
+        if (metric == HealthMetric.HEART_RATE) {
+            int[] supported = ControlProtocol.supportedHeartRateIntervals(setting.minimumIntervalMinutes());
+            if (!contains(supported, interval) && supported.length > 0) interval = supported[0];
+        }
+        updateAutoMeasurement(metric, enabled, interval);
+        if (!autoSettingsUpdating) {
+            autoBatch.clear();
+            autoBatchTarget = null;
+            publishSnapshot();
+        }
+        return true;
+    }
+
+    private boolean tryStartScheduledSpot() {
+        if (!scheduledSpotEnabled || !periodicSyncEnabled || scheduledSpots.isEmpty()
+                || !gattConnected || !notificationsReady || connectionState != ConnectionState.READY
+                || syncing || activeMeasurement != null || autoSettingsUpdating || autoBatchTarget != null
+                || activeControl != null || !controlRequests.isEmpty()) return false;
+        HealthMetric metric = scheduledSpots.poll();
+        if (!capabilities.supportsManual(metric)) {
+            publishSnapshot();
+            return tryStartScheduledSpot();
+        }
+        scheduledSpotActive = true;
+        startMeasurement(metric);
+        if (activeMeasurement == null) {
+            scheduledSpotActive = false;
+            publishSnapshot();
+        }
+        return activeMeasurement != null;
     }
 
     public void setAutoMeasurement(HealthMetric metric, boolean enabled) {
@@ -480,6 +576,7 @@ public class RingHealthBackend {
 
     public void cancelMeasurement(String reason) {
         worker.post(() -> {
+            if (scheduledSpotActive) scheduledSpots.clear();
             if (activeMeasurement != null) finishMeasurement(reason, false, true);
         });
     }
@@ -590,9 +687,8 @@ public class RingHealthBackend {
             if (gatt != null) {
                 try { gatt.disconnect(); } catch (RuntimeException ignored) {}
             }
-            closeGatt();
-            gattConnected = false;
-            notificationsReady = false;
+            handleDisconnected("Manual reconnect");
+            resetReconnectWindow();
             setState(ConnectionState.DISCONNECTED_RETRYING, "Manual reconnect");
             connectIfPossible();
         });
@@ -1000,7 +1096,9 @@ public class RingHealthBackend {
     private void drainControlQueue() {
         if (activeControl != null || !notificationsReady || !gattConnected) return;
         if (controlRequests.isEmpty()) {
+            if (advanceAutoBatch()) return;
             tryStartPendingManualSync();
+            if (tryStartScheduledSpot()) return;
             tryStartPendingPeriodicSync();
             return;
         }
@@ -1170,6 +1268,10 @@ public class RingHealthBackend {
                                 && temperatureSettings.enabled() == expectedEnabled;
                     };
                     autoSettingsUpdating = false;
+                    if (!matches) {
+                        autoBatch.clear();
+                        autoBatchTarget = null;
+                    }
                     autoSettingsStatus = matches ? metric.title + ": saved and verified"
                             : metric.title + ": read-back mismatch";
                     diagnostic("auto settings verify " + metric + " result=" + matches);
@@ -1188,6 +1290,8 @@ public class RingHealthBackend {
     }
 
     private void failAutoSettings(String reason) {
+        autoBatch.clear();
+        autoBatchTarget = null;
         autoSettingsUpdating = false;
         autoSettingsStatus = "Failed: " + reason;
         diagnostic("auto settings " + reason);
@@ -1216,6 +1320,7 @@ public class RingHealthBackend {
             return;
         }
         activeMeasurement = metric;
+        measurementGeneration++;
         measurementLastRaw = 0;
         measurementFinalizeAttempts = 0;
         measurementStatus = "Measuring";
@@ -1315,14 +1420,27 @@ public class RingHealthBackend {
         long now = System.currentTimeMillis();
         HealthSampleEntity sample = HealthSampleEntity.manual(ringId(), metric.name(), now,
                 reading.value(), reading.rawValue());
+        if (scheduledSpotActive) sample.source = HealthSample.Source.SCHEDULED.name();
+        final long generation = measurementGeneration;
+        worker.removeCallbacks(measurementTimeout);
         databaseExecutor.execute(() -> {
-            dao.insertSample(sample);
-            worker.post(() -> {
-                latest.put(metric, sample);
-                diagnostic("measurement saved " + metric + " value=" + reading.value());
-                finishMeasurement("Success", true, sendStop);
-                refreshStorage();
-            });
+            try {
+                dao.insertSample(sample);
+                worker.post(() -> {
+                    latest.put(metric, sample);
+                    diagnostic("measurement saved " + metric + " value=" + reading.value());
+                    if (measurementGeneration == generation && activeMeasurement == metric) {
+                        finishMeasurement("Success", true, sendStop);
+                    }
+                    refreshStorage();
+                });
+            } catch (RuntimeException failure) {
+                worker.post(() -> {
+                    if (measurementGeneration == generation && activeMeasurement == metric) {
+                        finishMeasurement("Error saving", false, sendStop);
+                    }
+                });
+            }
         });
     }
 
@@ -1333,6 +1451,7 @@ public class RingHealthBackend {
         worker.removeCallbacks(controlTimeout);
         if (activeControl != null && activeControl.expectedOpcode == 0x69) activeControl = null;
         activeMeasurement = null;
+        scheduledSpotActive = false;
         measurementStatus = status;
         measurementStartedAtEpochMs = 0L;
         measurementDeadlineAtEpochMs = 0L;
@@ -1935,6 +2054,15 @@ public class RingHealthBackend {
             preferences.edit().putLong(PREF_PERIODIC_SYNC_LAST, completedAt).apply();
         }
         activeSyncTrigger = null;
+        if (completedTrigger == SyncTrigger.PERIODIC && scheduledSpotEnabled && periodicSyncEnabled
+                && gattConnected && notificationsReady && scheduledSpots.isEmpty() && !scheduledSpotActive) {
+            long lastAttempt = preferences.getLong(PREF_SPOT_LAST, 0L);
+            if (completedAt - lastAttempt >= periodicSyncIntervalMinutes * 60_000L) {
+                if (capabilities.supportsManual(HealthMetric.HRV)) scheduledSpots.add(HealthMetric.HRV);
+                if (capabilities.supportsManual(HealthMetric.STRESS)) scheduledSpots.add(HealthMetric.STRESS);
+                preferences.edit().putLong(PREF_SPOT_LAST, completedAt).apply();
+            }
+        }
         SyncRunEntity completedRun = syncRun;
         syncRun = null;
         if (completedRun != null) {
@@ -1957,6 +2085,7 @@ public class RingHealthBackend {
         } else {
             scheduleNextPeriodicSyncFromMetrics(completedAt);
         }
+        if (!syncing) drainControlQueue();
     }
 
     private boolean hasFailedEnabledPeriodicMetric() {
@@ -1987,6 +2116,7 @@ public class RingHealthBackend {
             scheduleNextPeriodicSync(System.currentTimeMillis());
         } else {
             clearPendingPeriodicSync();
+            scheduledSpots.clear();
             periodicSyncStatus = "Disabled";
             nextPeriodicSyncAt = 0L;
             preferences.edit().putLong(PREF_PERIODIC_SYNC_NEXT, 0L).apply();
@@ -2175,8 +2305,10 @@ public class RingHealthBackend {
         controlRequests.clear();
         activeControl = null;
         largeReassembler.reset();
+        scheduledSpots.clear();
         if (activeMeasurement != null) finishMeasurement("Disconnected", false, false);
-        if (autoSettingsUpdating) failAutoSettings("disconnected");
+        scheduledSpotActive = false;
+        if (autoSettingsUpdating || autoBatchTarget != null) failAutoSettings("disconnected");
         if (syncing) {
             syncFailed.addAll(syncMetrics);
             if (historyMetric != null) syncFailed.add(historyMetric);
@@ -2418,7 +2550,7 @@ public class RingHealthBackend {
                 autoSettingFor(HealthMetric.HEART_RATE),
                 autoSettingFor(HealthMetric.SPO2),
                 autoSettingFor(HealthMetric.TEMPERATURE),
-                autoSettingsUpdating, autoSettingsStatus);
+                autoSettingsUpdating || autoBatchTarget != null, autoSettingsStatus);
         RingHealthSnapshot snapshot = new RingHealthSnapshot(connectionState, ringName, ringAddress,
                 bonded, gattConnected, notificationsReady, batteryPercent, batteryCharging, capabilities,
                 autoSettings,
@@ -2428,6 +2560,7 @@ public class RingHealthBackend {
                 periodicSyncEnabled, periodicSyncIntervalMinutes, periodicSyncStatus,
                 lastPeriodicSyncAt, nextPeriodicSyncAt, lastHistorySyncAt,
                 sleepSyncEnabled, lastSleepSyncAt,
+                scheduledSpotEnabled, scheduledSpotActive || !scheduledSpots.isEmpty(),
                 lastStepSyncAt, todaySteps, stepHistory, latestSleep, sleepHistory,
                 latest, history, new ArrayList<>(diagnostics));
         main.post(() -> {

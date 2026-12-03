@@ -35,6 +35,15 @@ public final class HealthBackupCodecTest {
         assertEquals(0L, restored.get(0).id);
     }
 
+    @Test public void scheduledSampleKeepsItsSource() throws Exception {
+        File directory = temporaryFolder.newFolder("scheduled");
+        HealthSampleEntity sample = HealthSampleEntity.manual(
+                "R08_B902", "HRV", 1_754_068_800_000L, 42.0, 42);
+        sample.source = "SCHEDULED";
+        File backup = HealthBackupCodec.write(directory, List.of(sample), 1_754_100_000_000L);
+        assertEquals("SCHEDULED", HealthBackupCodec.read(backup).get(0).source);
+    }
+
     @Test public void newestUsesTimestampEmbeddedInFilename() throws Exception {
         File directory = temporaryFolder.newFolder("health");
         HealthBackupCodec.write(directory, List.of(), 1_754_100_000_000L);
