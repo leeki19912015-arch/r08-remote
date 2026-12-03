@@ -2,19 +2,39 @@ package io.github.r08remote;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.view.Gravity;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public final class WakeMenuActivity extends Activity {
+    static final String EXTRA_REQUEST = "wake_request";
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean completed;
-    private boolean requested;
-    @Override protected void onCreate(Bundle state) {
+    private final Runnable checkState = this::advance;
+    private KeyguardManager keyguard;
+    private PowerManager power;
+    private long requestId;
+    private boolean resumed;
+    private boolean requestedAuthentication;
+
+    @Override
+    protected void onCreate(Bundle state) {
         super.onCreate(state);
+        requestId = getIntent().getLongExtra(EXTRA_REQUEST, 0);
+        if (RingService.active == null || !RingService.active.hasWakeRequest(requestId)) {
+            finish();
+            return;
+        }
+        keyguard = getSystemService(KeyguardManager.class);
+        power = getSystemService(PowerManager.class);
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -22,37 +42,114 @@ public final class WakeMenuActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
-        TextView view = new TextView(this);
-        view.setText(Lang.text("R08 — 휴대폰 잠금을 해제하면 앱 선택 창이 열립니다.","R08 — unlock your phone to open the app picker."));
-        view.setGravity(android.view.Gravity.CENTER);
-        view.setPadding(32, 32, 32, 32);
-        view.setTextSize(20);
-        setContentView(view);
-        handler.postDelayed(() -> { cancel(); }, 60000);
+        showWakeScreen();
     }
-    @Override protected void onResume() {
+
+    private void showWakeScreen() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER);
+        int padding = Math.round(28 * getResources().getDisplayMetrics().density);
+        body.setPadding(padding, padding, padding, padding);
+        body.setBackgroundColor(0xff10211d);
+        getWindow().setStatusBarColor(0xff10211d);
+        getWindow().setNavigationBarColor(0xff10211d);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+
+        TextView heading = new TextView(this);
+        heading.setText(Lang.text("R08 앱 선택", "R08 app picker"));
+        heading.setTextSize(24);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setTextColor(Color.WHITE);
+        heading.setGravity(Gravity.CENTER);
+        body.addView(heading, -1, -2);
+
+        TextView message = new TextView(this);
+        message.setText(Lang.text("잠금을 해제하면 앱 선택 창이 열립니다.",
+                "Unlock your phone to open the app picker."));
+        message.setTextColor(0xffb7d6cf);
+        message.setTextSize(16);
+        message.setGravity(Gravity.CENTER);
+        message.setPadding(0, padding / 2, 0, padding / 2);
+        body.addView(message, -1, -2);
+
+        Button cancel = new Button(this);
+        cancel.setText(Lang.text("취소", "Cancel"));
+        cancel.setOnClickListener(view -> cancel());
+        body.addView(cancel, -2, -2);
+        setContentView(body);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (RingService.active != null) RingService.active.wakeWindowVisible(requestId);
+    }
+
+    @Override
+    protected void onResume() {
         super.onResume();
-        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-        if (!keyguard.isKeyguardLocked()) {
-            completed = true;
+        resumed = true;
+        scheduleCheck(0);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) scheduleCheck(0);
+    }
+
+    private void scheduleCheck(long delay) {
+        handler.removeCallbacks(checkState);
+        if (resumed && !isFinishing()) handler.postDelayed(checkState, delay);
+    }
+
+    private void advance() {
+        RingService service = RingService.active;
+        if (service == null || !service.hasWakeRequest(requestId)) {
             finish();
-        } else if (!requested) {
-            requested = true;
+            return;
+        }
+        if (service.completeWakeRequest(requestId)) {
+            finish();
+            return;
+        }
+        // Keep this window visible until the display actually wakes.
+        if (power.isInteractive() && keyguard.isKeyguardLocked()
+                && hasWindowFocus() && !requestedAuthentication) {
+            requestedAuthentication = true;
             keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
-                @Override public void onDismissSucceeded() { completed = true; finish(); }
+                @Override public void onDismissSucceeded() { scheduleCheck(0); }
                 @Override public void onDismissCancelled() { cancel(); }
-                @Override public void onDismissError() { cancel(); }
+                @Override public void onDismissError() {
+                    // The system lock screen can still complete authentication.
+                    scheduleCheck(0);
+                }
             });
         }
+        scheduleCheck(150);
     }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        handler.removeCallbacks(checkState);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        if (RingService.active != null) RingService.active.wakeWindowHidden(requestId);
+        super.onStop();
+    }
+
     private void cancel() {
-        if (completed) return;
-        if (RingService.active != null) RingService.active.cancelWakeMenu();
+        if (RingService.active != null) RingService.active.cancelWakeRequest(requestId);
         finish();
     }
-    @Override public void onBackPressed() { cancel(); }
-    @Override protected void onDestroy() {
-        handler.removeCallbacksAndMessages(null);
-        super.onDestroy();
+
+    @Override
+    public void onBackPressed() {
+        cancel();
     }
 }

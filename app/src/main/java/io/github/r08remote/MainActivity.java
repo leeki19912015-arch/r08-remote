@@ -36,9 +36,21 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
-    private int INK, MUTED, ACCENT, SURFACE, BG, LINE;
+    private int INK, MUTED, ACCENT, SURFACE, BG, LINE, TINT, ON_ACCENT;
     private boolean dark;
-    private void palette(){dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES; INK=dark?0xfff3f4f6:0xff18181b; MUTED=dark?0xffa1a1aa:0xff62626b; ACCENT=dark?0xffb5e4d0:0xff135c46; SURFACE=dark?0xff202124:0xffffffff; BG=dark?0xff101113:0xfff6f6f7; LINE=dark?0xff36373b:0xffe5e5e9; }
+
+    private void palette() {
+        dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        INK = dark ? 0xffeef7f3 : 0xff142820;
+        MUTED = dark ? 0xffb0c6ba : 0xff456057;
+        ACCENT = dark ? 0xffa4e8cb : 0xff0e6349;
+        ON_ACCENT = dark ? 0xff0c3024 : Color.WHITE;
+        SURFACE = dark ? 0xff1a2823 : Color.WHITE;
+        BG = dark ? 0xff101b17 : 0xfff0f5f2;
+        LINE = dark ? 0xff344c40 : 0xffd5e2da;
+        TINT = dark ? 0xff223d32 : 0xffe0f1e8;
+    }
     private static final int DIAGNOSTICS_TAB = 3;
     private int tab;
     private final int[] scrollOffsets = new int[4];
@@ -60,6 +72,8 @@ public final class MainActivity extends Activity {
     };
     private TextView liveStatus;
     private TextView connectionTitle;
+    private Button connectionAction;
+    private boolean ringReady;
     private boolean ko(){return BuildConfig.KOREAN;}
     private String tr(String korean,String english){return ko()?korean:english;}
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -71,26 +85,37 @@ public final class MainActivity extends Activity {
     };
     private void deviceChanged(int id) { updateStatus(); if(diagnostics) RingInput.note(Lang.text("입력 장치 변경 · ID ","Input device changed · ID ") + id); }
     private void updateStatus() {
-        if(liveStatus==null) return;
-        int count=0;
-        for(int id:InputDevice.getDeviceIds()) if(settings.matches(InputDevice.getDevice(id))) count++;
-        long age=RingInput.lastRingInput==0?-1:(android.os.SystemClock.elapsedRealtime()-RingInput.lastRingInput)/1000;
-        boolean enabled=RingService.active!=null;
-        if(connectionTitle!=null){connectionTitle.setText(enabled&&count>0?tr("연결됨","Connected"):tr("연결 확인","Check connection"));connectionTitle.setTextColor(enabled&&count>0?ACCENT:MUTED);}
-        String service = tr("접근성 ", "Accessibility ") + (enabled ? tr("켜짐", "on") : tr("꺼짐", "off"));
-        String lastInput = age < 0 ? tr("없음", "None") : age + tr("초 전", "s ago");
+        if (liveStatus == null) return;
+        InputDevice ring = null;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(id);
+            if (settings.matches(device)) {
+                ring = device;
+                break;
+            }
+        }
+        boolean enabled = RingService.active != null;
+        ringReady = enabled && ring != null;
         if (diagnostics) {
             String connection = !enabled ? tr("접근성 서비스 꺼짐", "Accessibility off")
-                    : count == 0 ? tr("반지 입력 장치 미감지", "Ring input not detected")
+                    : ring == null ? tr("반지 입력 장치 미감지", "Ring input not detected")
                     : tr("반지 입력 준비됨", "Ring input ready");
             liveStatus.setText(connection);
-            liveStatus.setTextColor(enabled && count > 0 ? ACCENT : MUTED);
-        } else {
-            liveStatus.setText(service + "\nHID  ·  " + count
-                    + "\n" + tr("최근 입력", "Last input") + "  ·  " + lastInput + "  /  " + RingInput.ringEvents
-                    + "\n" + tr("제스처", "Gesture") + "  ·  " + RingInput.lastGesture);
+            liveStatus.setTextColor(ringReady ? ACCENT : MUTED);
+            return;
         }
+        connectionTitle.setText(ringReady ? tr("반지 연결됨", "Ring connected")
+                : enabled ? tr("반지 연결 확인", "Connect your ring")
+                : tr("접근성 설정이 필요해요", "Enable accessibility"));
+        String device = ring == null ? tr("입력 장치가 감지되지 않았습니다.", "No ring input device detected.")
+                : ring.getName();
+        liveStatus.setText(device + (ringReady && RingInput.lastRingInput > 0
+                ? "\n" + tr("최근 제스처 · ", "Last gesture · ") + RingInput.lastGesture : ""));
+        connectionAction.setText(!enabled ? tr("접근성 설정", "Set up accessibility")
+                : ringReady ? tr("반지 입력 테스트", "Test ring input")
+                : tr("반지 다시 연결", "Reconnect ring"));
     }
+
     private boolean diagnostics;
     private final RingInput localDiagnostic = new RingInput(ui, RingInput::noteGesture,
             gesture -> settings.matchesDiagnosticGesture(gesture), () -> settings.gestureWindow());
@@ -219,128 +244,199 @@ public final class MainActivity extends Activity {
 
     private void render() {
         palette();
-        getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(SURFACE);
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0
+                : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         rememberScroll();
         int offset = scrollOffsets[visibleTab()];
         gestureList = null;
         gestureAdapter = null;
         liveStatus = null;
         connectionTitle = null;
+        connectionAction = null;
         if (diagnostics) {
             page = null;
             renderDiagnostics();
             return;
         }
-        page = new ScrollView(this);
-        page.setFillViewport(true);
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(8), dp(16), dp(16));
-        page.addView(content);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
-        if (!diagnostics) {
-            LinearLayout nav = new LinearLayout(this);
-            nav.setPadding(dp(12),dp(6),dp(12),dp(8));
-            nav.setBackgroundColor(SURFACE);
-            android.view.View line=new android.view.View(this);line.setBackgroundColor(LINE);root.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
-            String[] labels = {tr("홈","Home"),tr("제스처","Gestures"),tr("동작","Actions"),tr("진단","Debug")};
-            for (int i=0;i<labels.length;i++) {
-                final int destination=i;
-                TextView item=new TextView(this);
-                item.setCompoundDrawablesWithIntrinsicBounds(null,new NavIcon(i,tab==i?ACCENT:MUTED),null,null);
-                item.setCompoundDrawablePadding(dp(4));
-                item.setTextSize(13);
-                item.setGravity(Gravity.CENTER);
-                item.setMinWidth(0);
-                item.setMinHeight(dp(58));
-                item.setPadding(0,dp(7),0,dp(5));
-                item.setText(labels[i]);
-                item.setTextColor(tab==i?ACCENT:MUTED);
-                item.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22555555),round(tab==i?(dark?0xff293a34:0xffe4f3eb):SURFACE,16),null));
-                item.setSelected(tab == destination);
-                item.setFocusable(true);
-                item.setOnClickListener(view -> selectTab(destination));
-                nav.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
-            }
-            root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
-        }
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(20), dp(6), dp(20), dp(5));
+        String title = switch (tab) {
+            case 1 -> tr("제스처", "Gestures");
+            case 2 -> tr("동작 목록", "Actions");
+            default -> getString(R.string.app_name);
+        };
+        heading(header, title, 25);
+        root.addView(header, -1, -2);
+
+        page = new ScrollView(this);
+        page.setFillViewport(true);
+        page.setClipToPadding(false);
+        LinearLayout frame = new LinearLayout(this);
+        frame.setGravity(Gravity.CENTER_HORIZONTAL);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), 0, dp(16), dp(18));
+        int width = getResources().getConfiguration().screenWidthDp;
+        frame.addView(content, width > 0 ? dp(Math.min(620, width)) : -1, -2);
+        page.addView(frame, -1, -2);
+        root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
+        addNavigation(root);
         setContentView(root);
 
-        if(tab==0) {
+        switch (tab) {
+            case 1 -> renderGestureSettings();
+            case 2 -> renderActions();
+            default -> renderHome();
+        }
+        restoreScroll(offset);
+    }
+
+    private void addNavigation(LinearLayout root) {
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        root.addView(line, -1, dp(1));
+        LinearLayout nav = new LinearLayout(this);
+        nav.setPadding(dp(9), dp(5), dp(9), dp(5));
+        nav.setBackgroundColor(SURFACE);
+        String[] labels = {tr("홈", "Home"), tr("제스처", "Gestures"),
+                tr("동작", "Actions"), tr("진단", "Debug")};
+        for (int index = 0; index < labels.length; index++) {
+            int destination = index;
+            boolean selected = tab == destination;
+            Button button = new Button(this);
+            button.setAllCaps(false);
+            button.setText(labels[index]);
+            button.setTextColor(selected ? ACCENT : MUTED);
+            button.setTextSize(12);
+            button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
+            button.setCompoundDrawablesWithIntrinsicBounds(null,
+                    new NavIcon(index, selected ? ACCENT : MUTED), null, null);
+            button.setCompoundDrawablePadding(dp(3));
+            button.setGravity(Gravity.CENTER);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinimumHeight(dp(54));
+            button.setPadding(0, dp(5), 0, dp(5));
+            button.setStateListAnimator(null);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x2260917d), round(selected ? TINT : SURFACE, 17), null));
+            button.setSelected(selected);
+            button.setOnClickListener(view -> selectTab(destination));
+            LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(0, -1, 1);
+            if (index != 0) item.setMarginStart(dp(5));
+            nav.addView(button, item);
+        }
+        root.addView(nav, -1, -2);
+    }
+
+    private void renderHome() {
         LinearLayout setup = card();
-        LinearLayout hero=new LinearLayout(this);hero.setGravity(Gravity.CENTER_VERTICAL);setup.addView(hero);
-        android.widget.ImageView mark=new android.widget.ImageView(this);mark.setImageResource(R.drawable.ic_r08);mark.setBackground(round(0xff132c26,20));mark.setClipToOutline(true);hero.addView(mark,new LinearLayout.LayoutParams(dp(64),dp(64)));
-        LinearLayout identity=new LinearLayout(this);identity.setOrientation(LinearLayout.VERTICAL);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,-2,1);ip.leftMargin=dp(16);hero.addView(identity,ip);
-        connectionTitle=text(identity,"",ACCENT);connectionTitle.setTextSize(20);connectionTitle.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        liveStatus=text(setup,"",INK); updateStatus();
-        liveStatus.setBackground(round(BG,12));
-        liveStatus.setPadding(dp(16),dp(14),dp(16),dp(14));
+        setup.setBackground(round(TINT, 22));
+        LinearLayout hero = new LinearLayout(this);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        setup.addView(hero, -1, -2);
 
-        primary(setup, tr("반지 다시 연결","Reconnect ring"), this::recoverInput);
-        voiceTile(setup);
-        LinearLayout controls=card();
-        heading(controls, tr("연결 관리", "Connection settings"), 21);
-        button(controls, Lang.text("블루투스 설정","Bluetooth settings"), () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
-        button(controls,tr("접근성","Accessibility"),this::accessibilityGuide);
-        button(controls, Lang.text("입력 장치 · ","Input device · ") + selectedDeviceLabel(), this::pickDevice);
-
-        button(controls, Lang.text("앱 선택 창 미리보기","Preview app picker"), () -> {
+        android.widget.ImageView mark = new android.widget.ImageView(this);
+        mark.setImageResource(R.drawable.ic_r08);
+        mark.setClipToOutline(true);
+        mark.setBackground(round(0xff14362c, 16));
+        hero.addView(mark, dp(52), dp(52));
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(dp(13));
+        hero.addView(identity, params);
+        connectionTitle = text(identity, "", INK);
+        connectionTitle.setTextSize(21);
+        connectionTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        liveStatus = text(identity, "", MUTED);
+        liveStatus.setTextSize(13);
+        connectionAction = primary(setup, "", () -> {
             if (RingService.active == null) {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                accessibilityGuide();
+            } else if (ringReady) {
+                showDiagnostics(true);
             } else {
-                RingService.active.openAppMenu();
+                reconnectRing();
             }
         });
+        updateStatus();
 
-        } else if(tab==1) {
-        LinearLayout mapping = card();
-        heading(mapping, tr("제스처 설정", "Gesture settings"), 21);
-        primary(mapping, tr("화면 조작 빠른 설정", "Set up screen controls"), this::confirmScreenControls);
-        button(mapping, tr("다중 입력 간격 · ", "Multi-gesture timing · ") + timingLabel(settings.gestureWindow()),
-                this::pickGestureTiming);
-        text(mapping, tr("제스처를 눌러 실행할 동작을 선택하세요.",
-                "Select a gesture to change its action."), MUTED);
+        LinearLayout quick = card();
+        heading(quick, tr("빠른 실행", "Quick actions"), 19);
+        button(quick, tr("앱 선택 창 열기", "Open app picker"), () -> {
+            RingService service = RingService.active;
+            if (service == null) accessibilityGuide();
+            else service.openAppMenu();
+        });
+        button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
+
+        LinearLayout controls = card();
+        heading(controls, tr("연결 관리", "Connection settings"), 19);
+        button(controls, tr("반지 다시 연결", "Reconnect ring"), this::reconnectRing);
+        button(controls, tr("블루투스 설정", "Bluetooth settings"),
+                () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
+        gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
+    }
+
+    private void renderGestureSettings() {
+        LinearLayout setup = card();
+        heading(setup, tr("화면 조작", "Screen controls"), 19);
+        text(setup, tr("스와이프로 화면을 밀고, 탭으로 선택하거나 뒤로 갈 수 있어요.",
+                "Use swipes to drag the screen and taps to select or go back."), MUTED);
+        primary(setup, tr("화면 조작 빠른 설정", "Set up screen controls"), this::confirmScreenControls);
+        gestureRow(setup, tr("다중 입력 간격", "Multi-gesture timing"),
+                timingLabel(settings.gestureWindow()), this::pickGestureTiming);
+
+        LinearLayout swipes = card();
+        heading(swipes, tr("스와이프", "Swipes"), 19);
+        LinearLayout taps = card();
+        heading(taps, tr("탭", "Taps"), 19);
         for (RemoteSettings.Gesture gesture : RemoteSettings.Gesture.values()) {
-            gestureRow(mapping, gesture.label, ActionLabels.label(this, settings.gesture(gesture)), () -> pickAction(gesture, action -> {
-                settings.setGesture(gesture, action);
-                if (RingService.active != null) RingService.active.resetInput();
-                render();
-            }));
+            LinearLayout group = switch (gesture) {
+                case UP, UP_DOUBLE, UP_TRIPLE, DOWN, DOWN_DOUBLE, DOWN_TRIPLE -> swipes;
+                case TAP, DOUBLE, TRIPLE -> taps;
+            };
+            gestureRow(group, gesture.label, ActionLabels.label(this, settings.gesture(gesture)),
+                    () -> pickAction(gesture, action -> {
+                        settings.setGesture(gesture, action);
+                        if (RingService.active != null) RingService.active.resetInput();
+                        render();
+                    }));
         }
+    }
 
-        } else {
-        LinearLayout quick=card();
-        voiceTile(quick);
+    private void renderActions() {
         LinearLayout actions = card();
-        heading(actions, Lang.text("동작 목록","Action list"), 21);
         List<String> items = settings.actions();
         if (items.isEmpty()) {
-            text(actions, Lang.text("등록된 동작이 없습니다.","No actions configured."), MUTED);
+            text(actions, tr("등록된 동작이 없습니다.", "No actions configured."), MUTED);
+        } else {
+            heading(actions, tr("등록된 동작", "Saved actions"), 19);
         }
         for (int index = 0; index < items.size(); index++) {
             int position = index;
-            button(actions, (index + 1) + ". " + ActionLabels.label(this, items.get(index)),
-                    () -> editListItem(items, position));
+            button(actions, ActionLabels.label(this, items.get(index)), () -> editListItem(items, position));
         }
         primary(actions, tr("동작 추가", "Add action"), () -> pickAction(null, action -> {
             items.add(action);
             saveActions(items);
         }));
-        button(actions, Lang.text("동작 목록 열기","Open action list"), () -> {
-            RingService service = RingService.active;
-            if (service == null) {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } else {
-                service.openMenu();
-            }
-        });
-
+        if (!items.isEmpty()) {
+            button(actions, tr("동작 목록 열기", "Open action list"), () -> {
+                RingService service = RingService.active;
+                if (service == null) accessibilityGuide();
+                else service.openMenu();
+            });
         }
-        restoreScroll(offset);
     }
 
     private void restoreScroll(int offset) {
@@ -356,27 +452,34 @@ public final class MainActivity extends Activity {
         .setNegativeButton(tr("닫기","Close"),null).show();
     }
 
-    private void gestureRow(LinearLayout parent,String name,String action,Runnable click){
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(52));row.setPadding(0,dp(8),0,dp(8));row.setFocusable(true);row.setOnClickListener(v->click.run());
-        row.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22555555),round(SURFACE,8),null));
-        TextView label=new TextView(this);label.setText(name);label.setTextColor(INK);label.setTextSize(15);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        TextView value=new TextView(this);value.setText(action);value.setTextColor(MUTED);value.setTextSize(13);value.setGravity(Gravity.END);value.setMaxLines(2);row.addView(value,new LinearLayout.LayoutParams(0,-2,1));
-        TextView arrow=new TextView(this);arrow.setText("›");arrow.setTextColor(MUTED);arrow.setTextSize(22);arrow.setGravity(Gravity.END);row.addView(arrow,new LinearLayout.LayoutParams(dp(20),-2));parent.addView(row);
-        android.view.View line=new android.view.View(this);line.setBackgroundColor(LINE);parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
-    }
+    private void gestureRow(LinearLayout parent, String label, String value, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(0, dp(5), 0, dp(5));
+        row.setFocusable(true);
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x225c8e77), round(SURFACE, 10), null));
+        row.setOnClickListener(view -> action.run());
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        text(labels, label, INK).setPadding(0, 0, 0, 0);
+        TextView detail = text(labels, value, MUTED);
+        detail.setTextSize(13);
+        detail.setPadding(0, dp(2), 0, 0);
 
-    private void voiceTile(LinearLayout parent) {
-        LinearLayout tile=new LinearLayout(this); tile.setGravity(Gravity.CENTER_VERTICAL); tile.setPadding(dp(14),dp(14),dp(14),dp(14)); tile.setBackground(round(dark?0xff293a34:0xffe4f3eb,16));
-        TextView icon=new TextView(this); icon.setCompoundDrawablesWithIntrinsicBounds(new NavIcon(3,ACCENT),null,null,null); tile.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(32)));
-        LinearLayout words=new LinearLayout(this); words.setOrientation(LinearLayout.VERTICAL); tile.addView(words,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=new TextView(this);title.setText("GPT Live");title.setTextSize(18);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setTextColor(INK);words.addView(title);
+        TextView chevron = new TextView(this);
+        chevron.setText("›");
+        chevron.setTextSize(22);
+        chevron.setTextColor(MUTED);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(chevron, dp(18), -2);
+        parent.addView(row, -1, -2);
 
-        TextView arrow=new TextView(this);arrow.setText("›");arrow.setTextSize(26);arrow.setTextColor(ACCENT);tile.addView(arrow);tile.setFocusable(true);tile.setContentDescription("GPT Live");tile.setOnClickListener(v->testAction(RemoteSettings.GPT_LIVE));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);parent.addView(tile,lp);
-    }
-
-    private void testAction(String action) {
-        ChatGptVoice.launch(this);
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        parent.addView(line, -1, dp(1));
     }
 
     private GradientDrawable round(int color,int radius) {
@@ -445,7 +548,7 @@ public final class MainActivity extends Activity {
         LinearLayout latest = new LinearLayout(this);
         latest.setOrientation(LinearLayout.VERTICAL);
         latest.setPadding(dp(16), dp(10), dp(16), dp(12));
-        latest.setBackground(round(dark ? 0xff192d27 : 0xffe5f3ec, 18));
+        latest.setBackground(round(TINT, 18));
         liveStatus = text(latest, "", ACCENT);
         liveStatus.setTextSize(13);
         liveStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -853,9 +956,25 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private void primary(LinearLayout parent,String label,Runnable action){
-        TextView b=new TextView(this); b.setText(label);b.setTextColor(dark?0xff102b22:Color.WHITE);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(48));b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33ffffff),round(ACCENT,12),null));b.setFocusable(true);b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);parent.addView(b,lp);
+    private Button primary(LinearLayout parent, String label, Runnable action) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText(label);
+        button.setTextColor(ON_ACCENT);
+        button.setTextSize(15);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setMinimumHeight(dp(50));
+        button.setStateListAnimator(null);
+        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x33ffffff), round(ACCENT, 14), null));
+        button.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(10);
+        parent.addView(button, params);
+        return button;
     }
+
     private void button(LinearLayout parent,String label,Runnable action){
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(2),dp(10),dp(2),dp(10));row.setMinimumHeight(dp(48));row.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22555555),round(SURFACE,8),null));row.setFocusable(true);row.setOnClickListener(v->action.run());
         TextView t=new TextView(this);t.setText(label);t.setTextColor(INK);t.setTextSize(15);row.addView(t,new LinearLayout.LayoutParams(0,-2,1));

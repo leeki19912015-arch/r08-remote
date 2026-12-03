@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.7.4/R08-Remote-v0.7.4-EN.apk) · [Korean APK](../../releases/download/v0.7.4/R08-Remote-v0.7.4-KO.apk)
+[English APK](../../releases/download/v0.7.5/R08-Remote-v0.7.5-EN.apk) · [Korean APK](../../releases/download/v0.7.5/R08-Remote-v0.7.5-KO.apk)
 
-Version **0.7.4** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.7.5** requires **Android 8.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -28,7 +28,7 @@ Version **0.7.4** requires **Android 8.0 or later**. The two APKs use the same a
 
 - If Debug shows no input, close QRing, reconnect the ring, and check **Tools → Input devices**. Select the ring manually if auto-detection misses it.
 - **Tools → Show detailed log** shows the ring’s raw key events and connection messages. The log is stored in memory and can be copied manually.
-- Screen-off input depends on Android and ring firmware. If Android receives a triple tap while locked, the app can request a wake and wait for normal authentication.
+- Triple-tap the ring to wake the phone, then unlock normally to open the app picker. Screen-off key delivery depends on the phone and ring firmware. The detailed log shows when R08 Remote receives the triple tap.
 
 ## Permissions
 

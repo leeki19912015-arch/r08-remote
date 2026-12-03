@@ -73,6 +73,14 @@ final class RingInput {
         notifyLog();
     }
 
+    static boolean isTapKey(int keyCode) {
+        return gestureFor(keyCode) == TAP;
+    }
+
+    boolean hasPendingTaps() {
+        return taps > 0 && SystemClock.uptimeMillis() - lastTapTime < window.getAsInt();
+    }
+
     static boolean supports(int keyCode) {
         return gestureFor(keyCode) != null;
     }
