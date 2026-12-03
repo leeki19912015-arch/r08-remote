@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.9.2/R08-Remote-v0.9.2-EN.apk) · [Korean APK](../../releases/download/v0.9.2/R08-Remote-v0.9.2-KO.apk)
+[English APK](../../releases/download/v0.9.3/R08-Remote-v0.9.3-EN.apk) · [Korean APK](../../releases/download/v0.9.3/R08-Remote-v0.9.3-KO.apk)
 
-Version **0.9.2** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.9.3** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -52,7 +52,7 @@ The media-key mapping and BLE protocol reference come from [R08 Access Bridge](h
 
 ## Health and BLE connection
 
-Open Health for manual heart rate, SpO₂, skin temperature, HRV and stress, supported automatic measurement settings, sensor history charts, steps, sleep stages, history sync and sensor-sample JSON backups. Wellness only, not a medical device. Autosync is opt-in; records are stored locally and export uses Android's document picker. The upstream backup format includes sensor samples, not steps or sleep.
+Open Health for manual heart rate, SpO₂, skin temperature, HRV and stress, supported automatic measurement settings, sensor history charts, steps, sleep stages, history sync and sensor-sample JSON backups. Wellness only, not a medical device. History autosync is on by default (existing explicit Off is respected); records are stored locally and export uses Android's document picker. The upstream backup format includes sensor samples, not steps or sleep.
 
 A single shared BLE backend restores input mode on connection and reconnects automatically. Ring-only controls supports Off / Screen-off only / Always. Android 9+ required. Sensor and background behavior depend on the ring firmware and phone. Disconnect QRing before using R08.
 
@@ -60,8 +60,10 @@ Source: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Br
 
 ## AI and live translation shortcuts
 
-Assign GPT Live, Gemini Live, Google Live Translate, Bixby Voice or Default assistant in Gestures or Actions. Install and set up the target app, including its microphone permission. Configure translation languages and mode inside Google Translate first. Gemini and Translate do not have a confirmed public third-party Live intent; R08 opens the app and checks for the exact Live button via Accessibility for a bounded time. It stops if the phone locks, the target is left, or no unambiguous button is found. Bixby first requests an accessible voice intent; otherwise it opens Bixby Home. Actual voice mode depends on app and OS versions. Recheck Accessibility after upgrading. Screen contents are not stored or transmitted. The default assistant follows Android's current settings.
+Assign GPT Live, Google Live Translate or Bixby Voice. Install and set up the target apps, including microphone permission. Configure translation languages in Google Translate first. Direct Translate/Bixby modes depend on app and device versions. Screen contents are not stored or transmitted. Gemini Live and Default assistant shortcuts were removed after real-device failure; existing assignments become unassigned. Regular app launching remains available.
 
-### v0.9.2 Health dashboard
+### v0.9.3 Health dashboard
 
 Enable/disable all writes and verifies the available native auto settings sequentially, then configures app history sync and sleep import. HRV and stress have no confirmed native automatic history; opt-in scheduled readings use the existing manual commands after a periodic sync, no more often than the selected interval (30/60/120 minutes). A connected, worn ring is required; battery usage may increase, and failed attempts produce no sample. Scheduled readings default off and can be disabled independently. Ring-side passive step/sleep detection may continue. Scheduled samples have source SCHEDULED; older upstream apps may not accept these JSON backups. The dashboard updates existing views instead of rebuilding the Activity on each snapshot.
+
+History sync now runs automatically after initial connection and at the selected interval; no manual sync button. The first import reads supported history even if a native automatic-measurement setting is off. Later periodic imports follow the selected native settings. An explicit disabled setting remains disabled. Measurement progress, result retrieval, database saving and history-sync status are shown separately. While a reading is saved the BLE control queue is held, and late valid responses from the active measurement are handled; invalid/zero results are not recorded. The upstream measurement deadlines have a 10-second grace period. Real-device measurement and storage behavior still require verification.

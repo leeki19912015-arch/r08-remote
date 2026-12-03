@@ -67,8 +67,8 @@ public final class HealthActivity extends Activity {
     private ScrollView page;
     private LinearLayout content;
     private final EnumMap<HealthMetric, MetricTile> metricTiles = new EnumMap<>(HealthMetric.class);
-    private TextView autoSummary, connectionLabel, batteryLabel, activityStatus, stepsValue, stepsDate, sleepValue, sleepDate;
-    private Button enableAll, disableAll, stopMeasurement, syncNow;
+    private TextView autoSummary, connectionLabel, batteryLabel, activityStatus, syncStatusView, stepsValue, stepsDate, sleepValue, sleepDate;
+    private Button enableAll, disableAll, stopMeasurement;
     private AlertDialog detailsDialog;
     private int bg, cardColor, ink, muted, accent, onAccent, line;
     private boolean dark, visible, backupBusy;
@@ -188,10 +188,10 @@ public final class HealthActivity extends Activity {
         statusRow.addView(batteryLabel, -2, -2);
         connection.setOnClickListener(v -> openDetails(tr("반지", "Ring"), this::renderConnection));
         LinearLayout status = card("");
-        activityStatus = text(status, "", ink, 14, true);
-        LinearLayout statusButtons = horizontal(status);
-        syncNow = compactButton(statusButtons, tr("동기화", "Sync"), () -> backend().synchronizeToday(), false);
-        stopMeasurement = compactButton(statusButtons, tr("측정 중지", "Stop"), () -> backend().cancelMeasurement("Cancelled"), false);
+        syncStatusView = text(status, "", ink, 14, true);
+        activityStatus = text(status, "", muted, 13, false);
+        stopMeasurement = button(status, tr("측정 중지", "Stop"), () -> backend().cancelMeasurement("Cancelled"), false);
+        stopMeasurement.setVisibility(View.GONE);
 
         text(content, tr("오늘", "Today"), ink, 19, true);
         HealthMetric[] order = {HealthMetric.HEART_RATE, HealthMetric.SPO2, HealthMetric.TEMPERATURE, HealthMetric.HRV, HealthMetric.STRESS};
@@ -247,14 +247,18 @@ public final class HealthActivity extends Activity {
         setText(connectionLabel, connection());
         setText(batteryLabel, s == null || s.batteryPercent < 0 ? "— %" :
                 s.batteryPercent + "%" + (s.batteryCharging ? " ⚡" : ""));
-        setText(activityStatus, measurement ? metricName(s.activeMeasurement) + " · " +
-                (s.scheduledSpotPending ? tr("예약 측정 중", "Scheduled measurement") : tr("측정 중", "Measuring"))
-                : s != null && s.syncing ? tr("동기화 중", "Syncing")
-                : s != null && s.autoMeasurementSettings.updating ? tr("설정 중", "Applying")
-                : s != null && s.scheduledSpotPending ? tr("예약 측정 준비", "Scheduled measurement pending")
-                : measurementResult(s));
-        enabled(syncNow, ready && !busy);
-        enabled(stopMeasurement, measurement);
+        setText(syncStatusView, syncResult(s));
+        String measure = measurement ? metricName(s.activeMeasurement) + " · " +
+                ("Saving".equals(s.measurementStatus) ? tr("저장 중", "Saving")
+                : "Finalizing".equals(s.measurementStatus) ? tr("결과 확인 중", "Reading result")
+                : s.lastMeasurementScheduled ? tr("예약 측정 중", "Scheduled measurement") : tr("측정 중", "Measuring"))
+                : s != null && s.lastMeasurementMetric != null
+                ? (s.lastMeasurementScheduled ? tr("예약 ", "Scheduled ") : "") + metricName(s.lastMeasurementMetric) + " · " + measurementResult(s)
+                : "";
+        setText(activityStatus, measure);
+        activityStatus.setVisibility(measure.isEmpty() ? View.GONE : View.VISIBLE);
+        stopMeasurement.setVisibility(measurement && !"Saving".equals(s.measurementStatus) ? View.VISIBLE : View.GONE);
+        enabled(stopMeasurement, measurement && !"Saving".equals(s.measurementStatus));
         for (HealthMetric metric : metricTiles.keySet()) {
             MetricTile tile = metricTiles.get(metric);
             HealthSample sample = s == null ? null : s.latest.get(metric);
@@ -282,8 +286,24 @@ public final class HealthActivity extends Activity {
         if ("Cancelled".equals(status)) return tr("측정 중지됨", "Measurement stopped");
         if ("Busy".equals(status)) return tr("반지 사용 중", "Ring busy");
         if ("Unsupported".equals(status)) return tr("지원하지 않는 측정", "Unsupported measurement");
+        if ("Error saving".equals(status)) return tr("기록 저장 실패", "Could not save reading");
         if (status != null && status.startsWith("Error")) return tr("측정 오류", "Measurement error");
-        return s.lastPeriodicSyncAt > 0 ? tr("최근 동기화 ", "Last sync ") + date(s.lastPeriodicSyncAt) : tr("측정 대기", "Ready to measure");
+        return tr("측정 대기", "Ready to measure");
+    }
+
+    private String syncResult(RingHealthSnapshot s) {
+        if (s == null) return tr("연결 대기", "Waiting for connection");
+        if (s.syncing) return tr("기록 자동 동기화 중", "Syncing history automatically");
+        if (!s.periodicSyncEnabled) return tr("자동 동기화 꺼짐", "Automatic sync off");
+        if (!ready()) return tr("연결되면 자동 동기화", "Sync when connected");
+        if (s.autoMeasurementSettings.updating) return tr("자동 기록 설정 중", "Applying auto tracking");
+        if (s.periodicSyncStatus.startsWith("Retry"))
+            return tr("일부 기록 누락 · 자동 재시도", "Some records missing · Will retry");
+        if (s.syncStatus.contains("Partial"))
+            return tr("일부 기록 누락 · 다음 자동 동기화", "Some records missing · Next automatic sync");
+        if (s.lastPeriodicSyncAt > 0L)
+            return tr("최근 자동 동기화 ", "Last automatic sync ") + date(s.lastPeriodicSyncAt);
+        return tr("자동 동기화 대기", "Automatic sync pending");
     }
 
     private void configureAll(boolean on) {
@@ -473,7 +493,10 @@ public final class HealthActivity extends Activity {
             ScrollView scroll = new ScrollView(this);
             scroll.addView(t);
             new AlertDialog.Builder(this).setTitle(tr("BLE 진단", "BLE diagnostics"))
-                    .setView(scroll).setPositiveButton(tr("닫기", "Close"), null).show();
+                    .setView(scroll).setNeutralButton(tr("복사", "Copy"), (dialog, which) -> {
+                        android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+                        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("R08 BLE", log));
+                    }).setPositiveButton(tr("닫기", "Close"), null).show();
         }, false);
     }
 
@@ -637,7 +660,7 @@ public final class HealthActivity extends Activity {
                     .append("  ").append(duration(session.totalSleepMinutes())).append('\n');
             showText(tr("수면 기록", "Sleep history"), out.toString());
         }, false);
-        if (s != null) toggle(c, tr("수면 기록 가져오기", "Import sleep history"), s.sleepSyncEnabled,
+        if (s != null) toggle(c, tr("수면 자동 기록", "Automatic sleep history"), s.sleepSyncEnabled,
                 RingHealthRuntime.hasPermissions(this), enabled -> { backend().setSleepSyncEnabled(enabled); closeDetails(); });
     }
 
@@ -645,11 +668,9 @@ public final class HealthActivity extends Activity {
         LinearLayout c = card(tr("기록 동기화", "History sync"));
         RingHealthSnapshot s = snapshot;
         if (s != null) {
-            text(c, s.syncStatus, muted, 13, false);
+            text(c, syncResult(s), muted, 13, false);
             text(c, tr("최근 자동 동기화: ", "Last autosync: ") + date(s.lastPeriodicSyncAt), muted, 12, false);
         }
-        Button sync = button(c, tr("모든 지원 기록 동기화", "Sync all supported history"), () -> backend().synchronizeToday(), true);
-        sync.setEnabled(ready() && !s.syncing && s.activeMeasurement == null && !s.autoMeasurementSettings.updating);
         if (s != null) {
             toggle(c, tr("자동 기록 동기화", "Automatic history sync"), s.periodicSyncEnabled,
                     RingHealthRuntime.hasPermissions(this), enabled -> { backend().setPeriodicSyncEnabled(enabled); closeDetails(); });

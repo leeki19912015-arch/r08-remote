@@ -38,7 +38,8 @@ final class HealthAutosyncScheduler {
         schedule(context, s.periodicSyncEnabled, s.periodicSyncIntervalMinutes, s.nextPeriodicSyncAt);
         if (lock == null) return;
         if (s.syncing) syncSeen = true;
-        if (!s.periodicSyncEnabled || (!s.scheduledSpotPending && ((syncSeen && !s.syncing)
+        if (!s.periodicSyncEnabled || (!s.scheduledSpotPending && s.activeMeasurement == null && !s.autoMeasurementSettings.updating
+                && ((syncSeen && !s.syncing)
                 || (!s.syncing && s.nextPeriodicSyncAt > System.currentTimeMillis() + 60_000L)))) {
             finishWake();
         }

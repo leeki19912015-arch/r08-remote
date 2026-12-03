@@ -27,6 +27,8 @@ public final class RingHealthSnapshot {
     public final AutoMeasurementSettings autoMeasurementSettings;
     public final HealthMetric activeMeasurement;
     public final String measurementStatus;
+    public final HealthMetric lastMeasurementMetric;
+    public final boolean lastMeasurementScheduled;
     public final long measurementStartedAtEpochMs;
     public final long measurementDeadlineAtEpochMs;
     public final boolean syncing;
@@ -56,6 +58,7 @@ public final class RingHealthSnapshot {
                               int batteryPercent, boolean batteryCharging, Capabilities capabilities,
                               AutoMeasurementSettings autoMeasurementSettings,
                               HealthMetric activeMeasurement, String measurementStatus,
+                              HealthMetric lastMeasurementMetric, boolean lastMeasurementScheduled,
                               long measurementStartedAtEpochMs, long measurementDeadlineAtEpochMs,
                               boolean syncing, String syncStatus,
                               boolean periodicSyncEnabled, int periodicSyncIntervalMinutes,
@@ -80,6 +83,8 @@ public final class RingHealthSnapshot {
         this.autoMeasurementSettings = autoMeasurementSettings;
         this.activeMeasurement = activeMeasurement;
         this.measurementStatus = measurementStatus;
+        this.lastMeasurementMetric = lastMeasurementMetric;
+        this.lastMeasurementScheduled = lastMeasurementScheduled;
         this.measurementStartedAtEpochMs = measurementStartedAtEpochMs;
         this.measurementDeadlineAtEpochMs = measurementDeadlineAtEpochMs;
         this.syncing = syncing;

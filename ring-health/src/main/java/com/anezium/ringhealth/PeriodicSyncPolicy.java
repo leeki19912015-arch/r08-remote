@@ -25,6 +25,12 @@ public final class PeriodicSyncPolicy {
         return nowEpochMs + intervalMinutes * 60_000L;
     }
 
+    /** First import is due immediately; an existing installation keeps its normal cadence. */
+    public static long initialDeadline(long nowEpochMs, long lastSyncEpochMs, int intervalMinutes) {
+        long deadline = deadlineAfter(nowEpochMs, intervalMinutes);
+        return lastSyncEpochMs <= 0L ? nowEpochMs : deadline;
+    }
+
     public static long retryDeadlineAfter(long nowEpochMs) {
         return nowEpochMs + RETRY_INTERVAL_MINUTES * 60_000L;
     }

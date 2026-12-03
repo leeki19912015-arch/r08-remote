@@ -41,17 +41,8 @@ final class LiveActionLauncher {
     void launch(String action) {
         cancel();
         if (!allowed.getAsBoolean()) return;
-        if (RemoteSettings.SYSTEM_ASSISTANT.equals(action)) {
-            if (start(new Intent(Intent.ACTION_ASSIST))) {
-                note("Default assistant requested");
-            } else {
-                toast(Lang.text("기본 AI 비서를 설정하세요.", "Set up your default assistant."));
-            }
-            return;
-        }
         LiveActionSpec.Target requested = switch (action) {
             case RemoteSettings.TRANSLATE_LIVE -> LiveActionSpec.Target.TRANSLATION;
-            case RemoteSettings.GEMINI_LIVE -> LiveActionSpec.Target.GEMINI_LIVE;
             case RemoteSettings.BIXBY_VOICE -> LiveActionSpec.Target.BIXBY_VOICE;
             default -> null;
         };

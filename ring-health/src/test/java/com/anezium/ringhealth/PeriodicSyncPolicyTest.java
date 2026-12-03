@@ -23,6 +23,11 @@ public final class PeriodicSyncPolicyTest {
         assertEquals(now + 5L * 60_000L, PeriodicSyncPolicy.retryDeadlineAfter(now));
     }
 
+    @Test public void firstSyncIsDueImmediately() {
+        assertEquals(1_000_000L, PeriodicSyncPolicy.initialDeadline(1_000_000L, 0L, 30));
+        assertEquals(2_800_000L, PeriodicSyncPolicy.initialDeadline(1_000_000L, 999_999L, 30));
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void rejectsUnsupportedDeadline() {
         PeriodicSyncPolicy.deadlineAfter(0L, 15);

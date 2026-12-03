@@ -24,11 +24,12 @@ final class RemoteSettings {
     static final String DRAG_DOWN = "drag_down";
     static final String CLICK_CENTER = "click_center";
     static final String GPT_LIVE = "gpt_live";
-    static final String GEMINI_LIVE = "gemini_live";
     static final String TRANSLATE_LIVE = "translate_live";
     static final String BIXBY_VOICE = "bixby_voice";
-    static final String SYSTEM_ASSISTANT = "system_assistant";
-    private static String migrate(String action) { return "assist".equals(action) || "app:io.homeassistant.companion.android".equals(action) ? GPT_LIVE : action; }
+    private static String migrate(String action) {
+        if ("gemini_live".equals(action) || "system_assistant".equals(action)) return NONE;
+        return "assist".equals(action) || "app:io.homeassistant.companion.android".equals(action) ? GPT_LIVE : action;
+    }
     static final String APP_PREFIX = "app:";
 
     enum Gesture {
@@ -105,7 +106,7 @@ final class RemoteSettings {
             JSONArray entries = new JSONArray(saved);
             for (int index = 0; index < entries.length(); index++) {
                 String action=migrate(entries.getString(index));
-                if (!GPT_LIVE.equals(action) || !actions.contains(action)) actions.add(action);
+                if (!NONE.equals(action) && (!GPT_LIVE.equals(action) || !actions.contains(action))) actions.add(action);
             }
         } catch (JSONException exception) {
             return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));

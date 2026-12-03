@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import com.anezium.ringhealth.RingHealthBackend;
 import com.anezium.ringhealth.RingHealthSnapshot;
@@ -25,8 +26,9 @@ final class RingHealthRuntime {
     private static int uiOwners;
     private static long batteryAt = -240_000L, resumeAt = -1_000L;
     private static ConnectionState previousState;
+    private static PowerManager.WakeLock measurementLock;
     private static final Runnable idle = () -> {
-        if (backend != null && started && !service && uiOwners == 0 && !alarmActive) {
+        if (backend != null && started && !service && uiOwners == 0 && !alarmActive && !busy(current)) {
             backend.stop();
             started = false;
         }
@@ -60,7 +62,9 @@ final class RingHealthRuntime {
 
     private static void publish(RingHealthSnapshot snapshot) {
         current = snapshot;
+        updateMeasurementWakeLock(snapshot);
         HealthAutosyncScheduler.onSnapshot(app, snapshot);
+        if (!busy(snapshot)) maybeIdle();
         if (previousState != snapshot.connectionState) {
             previousState = snapshot.connectionState;
             RingInput.note("BLE: " + snapshot.connectionState.name());
@@ -95,7 +99,7 @@ final class RingHealthRuntime {
     static void uiActive(Context context, boolean active) {
         if (active) {
             uiOwners++;
-            start(context);
+            if (start(context)) backend.resumePeriodicSync();
         } else {
             uiOwners = Math.max(0, uiOwners - 1);
             maybeIdle();
@@ -108,9 +112,29 @@ final class RingHealthRuntime {
         else maybeIdle();
     }
 
+    private static boolean busy(RingHealthSnapshot s) {
+        return s != null && (s.activeMeasurement != null || s.syncing || s.scheduledSpotPending || s.autoMeasurementSettings.updating);
+    }
+
+    private static void updateMeasurementWakeLock(RingHealthSnapshot s) {
+        if (s.activeMeasurement != null) {
+            if (measurementLock != null && measurementLock.isHeld()) return;
+            PowerManager power = app.getSystemService(PowerManager.class);
+            if (power != null) {
+                measurementLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "r08:health-measure");
+                measurementLock.setReferenceCounted(false);
+                // Covers the longest measured session and bounded final-read retries.
+                measurementLock.acquire(120_000L);
+            }
+        } else if (measurementLock != null) {
+            if (measurementLock.isHeld()) measurementLock.release();
+            measurementLock = null;
+        }
+    }
+
     private static void maybeIdle() {
         MAIN.removeCallbacks(idle);
-        if (!service && uiOwners == 0 && !alarmActive) MAIN.postDelayed(idle, 3_000L);
+        if (!service && uiOwners == 0 && !alarmActive && !busy(current)) MAIN.postDelayed(idle, 3_000L);
     }
 
     static void reconnect(Context context) {
@@ -132,7 +156,7 @@ final class RingHealthRuntime {
         long now = SystemClock.elapsedRealtime();
         if (now - resumeAt >= 1_000L) resume(context);
         if (started && current != null && current.connectionState == ConnectionState.READY
-                && now - batteryAt >= 240_000L) {
+                && !busy(current) && now - batteryAt >= 240_000L) {
             batteryAt = now;
             backend.requestBatteryRefresh();
         }
@@ -146,6 +170,7 @@ final class RingHealthRuntime {
             return false;
         }
         backend.resumeConnectionAttempts();
+        backend.resumePeriodicSync();
         return true;
     }
 

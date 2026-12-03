@@ -586,8 +586,7 @@ public final class RingService extends AccessibilityService {
             case RemoteSettings.HOME -> global(GLOBAL_ACTION_HOME);
             case RemoteSettings.BACK -> global(GLOBAL_ACTION_BACK);
             case RemoteSettings.GPT_LIVE -> ChatGptVoice.launch(this);
-            case RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
-                    RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT -> liveActions.launch(action);
+            case RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE -> liveActions.launch(action);
             default -> {
                 if (action.startsWith(RemoteSettings.APP_PREFIX)) {
                     String packageName = action.substring(RemoteSettings.APP_PREFIX.length());

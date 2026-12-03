@@ -134,7 +134,7 @@ public class RingHealthBackend {
     private final HealthDao dao;
     private final SharedPreferences preferences;
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
-    private final Queue<ControlRequest> controlRequests = new ArrayDeque<>();
+    private final ArrayDeque<ControlRequest> controlRequests = new ArrayDeque<>();
     private final LargeDataProtocol.Reassembler largeReassembler = new LargeDataProtocol.Reassembler();
     private final EnumMap<HealthMetric, HealthSampleEntity> latest = new EnumMap<>(HealthMetric.class);
     private final ArrayList<HealthSampleEntity> history = new ArrayList<>();
@@ -186,6 +186,10 @@ public class RingHealthBackend {
     private final ArrayDeque<HealthMetric> autoBatch = new ArrayDeque<>();
     private Boolean autoBatchTarget;
     private long measurementGeneration;
+    private boolean measurementSaving;
+    private boolean measurementFinalizing;
+    private HealthMetric lastMeasurementMetric;
+    private boolean lastMeasurementScheduled;
     private int measurementLastRaw;
     private int measurementFinalizeAttempts;
     private String measurementStatus = "Idle";
@@ -375,13 +379,13 @@ public class RingHealthBackend {
         @Override public void onCharacteristicChanged(BluetoothGatt callbackGatt,
                                                       BluetoothGattCharacteristic characteristic) {
             byte[] value = characteristic.getValue();
-            dispatchNotification(characteristic.getUuid(), value == null ? null : value.clone());
+            dispatchNotification(callbackGatt, characteristic.getUuid(), value == null ? null : value.clone());
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt callbackGatt,
                                                       BluetoothGattCharacteristic characteristic,
                                                       byte[] value) {
-            dispatchNotification(characteristic.getUuid(), value == null ? null : value.clone());
+            dispatchNotification(callbackGatt, characteristic.getUuid(), value == null ? null : value.clone());
         }
     };
 
@@ -399,7 +403,7 @@ public class RingHealthBackend {
         preferences = context.getSharedPreferences("r08-health", Context.MODE_PRIVATE);
         ringAddress = preferences.getString("ring_address", "");
         ringName = preferences.getString("ring_name", "R08");
-        periodicSyncEnabled = preferences.getBoolean(PREF_PERIODIC_SYNC_ENABLED, false);
+        periodicSyncEnabled = preferences.getBoolean(PREF_PERIODIC_SYNC_ENABLED, true);
         periodicSyncIntervalMinutes = preferences.getInt(PREF_PERIODIC_SYNC_INTERVAL,
                 PeriodicSyncPolicy.DEFAULT_INTERVAL_MINUTES);
         if (!PeriodicSyncPolicy.isSupportedInterval(periodicSyncIntervalMinutes)) {
@@ -591,8 +595,15 @@ public class RingHealthBackend {
         worker.post(() -> configurePeriodicSync(periodicSyncEnabled, intervalMinutes));
     }
 
+    /** Re-evaluate wall-clock deadlines after screen-off alarms and UI resume. */
+    public void resumePeriodicSync() {
+        worker.post(() -> {
+            if (started && periodicSyncEnabled && !syncing) ensurePeriodicSyncScheduled();
+        });
+    }
+
     public static boolean savedPeriodicSyncEnabled(Context context) {
-        return healthPreferences(context).getBoolean(PREF_PERIODIC_SYNC_ENABLED, false);
+        return healthPreferences(context).getBoolean(PREF_PERIODIC_SYNC_ENABLED, true);
     }
 
     public static int savedPeriodicSyncIntervalMinutes(Context context) {
@@ -614,8 +625,8 @@ public class RingHealthBackend {
         SharedPreferences preferences = healthPreferences(context);
         long next = preferences.getLong(PREF_PERIODIC_SYNC_NEXT, 0L);
         if (next > 0L) return next;
-        next = PeriodicSyncPolicy.deadlineAfter(System.currentTimeMillis(),
-                savedPeriodicSyncIntervalMinutes(context));
+        next = PeriodicSyncPolicy.initialDeadline(System.currentTimeMillis(),
+                savedLastPeriodicSyncAt(context), savedPeriodicSyncIntervalMinutes(context));
         preferences.edit().putLong(PREF_PERIODIC_SYNC_NEXT, next).apply();
         return next;
     }
@@ -702,7 +713,9 @@ public class RingHealthBackend {
     /** Requests a fresh battery frame through the same serialized R08 command queue. */
     public void requestBatteryRefresh() {
         worker.post(() -> {
-            if (connectionState != ConnectionState.READY || !notificationsReady) return;
+            if (connectionState != ConnectionState.READY || !gattConnected || !notificationsReady
+                    || activeMeasurement != null || measurementSaving || syncing || autoSettingsUpdating
+                    || autoBatchTarget != null || activeControl != null || !controlRequests.isEmpty()) return;
             enqueueControl(ControlRequest.response("battery refresh", 0x03,
                     ControlProtocol.readBattery(), frame -> {
                         batteryPercent = ControlProtocol.parseBatteryPercent(frame);
@@ -1094,7 +1107,7 @@ public class RingHealthBackend {
     }
 
     private void drainControlQueue() {
-        if (activeControl != null || !notificationsReady || !gattConnected) return;
+        if (activeControl != null || !notificationsReady || !gattConnected || measurementSaving) return;
         if (controlRequests.isEmpty()) {
             if (advanceAutoBatch()) return;
             tryStartPendingManualSync();
@@ -1132,9 +1145,10 @@ public class RingHealthBackend {
         drainControlQueue();
     }
 
-    private void dispatchNotification(UUID characteristic, byte[] value) {
+    private void dispatchNotification(BluetoothGatt source, UUID characteristic, byte[] value) {
         if (value == null) return;
         worker.post(() -> {
+            if (source != gatt || !gattConnected) return;
             if (CONTROL_NOTIFY.equals(characteristic)) handleControlNotification(value);
             else if (LARGE_NOTIFY.equals(characteristic)) handleLargeNotification(value);
         });
@@ -1155,6 +1169,21 @@ public class RingHealthBackend {
             return;
         }
         ControlRequest request = activeControl;
+        // Some R08 firmware delivers the last 0x69 frame after the stop request.
+        // Only accept a valid reading for the active transaction; no unsolicited samples.
+        if (activeMeasurement != null && measurementFinalizing && !measurementSaving
+                && opcode == 0x69 && (request == null || request.expectedOpcode == 0x6A)) {
+            try {
+                ControlProtocol.MeasurementReading reading = ControlProtocol.parseMeasurement(frame);
+                if (reading.metric() == activeMeasurement && reading.valid() && !ControlProtocol.hasErrorBit(frame)) {
+                    persistMeasurement(reading, false);
+                    if (request != null) finishControl(request);
+                }
+            } catch (IllegalArgumentException error) {
+                diagnostic("late measurement parse: " + error.getMessage());
+            }
+            return;
+        }
         if (request != null && request.expectedOpcode == opcode) {
             try {
                 if (request.responseHandler == null || request.responseHandler.onResponse(frame)) {
@@ -1162,7 +1191,8 @@ public class RingHealthBackend {
                 }
             } catch (RuntimeException error) {
                 diagnostic("control parse error " + error.getMessage());
-                finishControl(request);
+                // A malformed progress/final frame is not completion; keep waiting for a valid response.
+                if (request.expectedOpcode != 0x69 && request.expectedOpcode != 0x6A) finishControl(request);
             }
         } else if (opcode == 0x03) {
             try {
@@ -1305,26 +1335,39 @@ public class RingHealthBackend {
 
     private void startMeasurement(HealthMetric metric) {
         if (connectionState != ConnectionState.READY || !gattConnected || !notificationsReady) {
+            lastMeasurementMetric = metric;
+            lastMeasurementScheduled = scheduledSpotActive;
             measurementStatus = "Disconnected";
             publishSnapshot();
             return;
         }
-        if (syncing || activeMeasurement != null || activeControl != null || !controlRequests.isEmpty()) {
+        if (syncing || activeMeasurement != null || measurementSaving || autoSettingsUpdating || autoBatchTarget != null
+                || activeControl != null || !controlRequests.isEmpty()) {
+            if (activeMeasurement != null) return;
+            lastMeasurementMetric = metric;
+            lastMeasurementScheduled = scheduledSpotActive;
             measurementStatus = "Busy";
             publishSnapshot();
             return;
         }
         if (!capabilities.supportsManual(metric)) {
+            lastMeasurementMetric = metric;
+            lastMeasurementScheduled = scheduledSpotActive;
             measurementStatus = "Unsupported";
             publishSnapshot();
             return;
         }
         activeMeasurement = metric;
+        lastMeasurementMetric = metric;
+        lastMeasurementScheduled = scheduledSpotActive;
         measurementGeneration++;
+        measurementSaving = false;
+        measurementFinalizing = false;
         measurementLastRaw = 0;
         measurementFinalizeAttempts = 0;
         measurementStatus = "Measuring";
-        long timeoutMs = metric.manualMeasurementTimeoutMs();
+        // Retain upstream timing and allow one bounded grace period for slower phone/ring links.
+        long timeoutMs = metric.manualMeasurementTimeoutMs() + 10_000L;
         measurementStartedAtEpochMs = System.currentTimeMillis();
         measurementDeadlineAtEpochMs = measurementStartedAtEpochMs + timeoutMs;
         publishSnapshot();
@@ -1337,7 +1380,8 @@ public class RingHealthBackend {
 
     private boolean onMeasurementFrame(HealthMetric expected, byte[] frame) {
         ControlProtocol.MeasurementReading reading = ControlProtocol.parseMeasurement(frame);
-        if (reading.metric() != expected) return false;
+        if (activeMeasurement != expected || measurementSaving || reading.metric() != expected) return false;
+        if (ControlProtocol.hasErrorBit(frame) && reading.errorCode() == 0) return false;
         if (reading.errorCode() == 1) {
             finishMeasurement("Not worn", false, true);
             return true;
@@ -1358,7 +1402,7 @@ public class RingHealthBackend {
 
     private void finishTimedOutMeasurement() {
         HealthMetric metric = activeMeasurement;
-        if (metric == null) return;
+        if (metric == null || measurementSaving || measurementFinalizing) return;
         if (!shouldFinalizeTimedOutMeasurement(metric, gattConnected, notificationsReady)) {
             finishMeasurement("Timeout", false, true);
             return;
@@ -1366,6 +1410,7 @@ public class RingHealthBackend {
         worker.removeCallbacks(measurementTimeout);
         worker.removeCallbacks(controlTimeout);
         if (activeControl != null && activeControl.expectedOpcode == 0x69) activeControl = null;
+        measurementFinalizing = true;
         measurementStatus = "Finalizing";
         publishSnapshot();
         requestFinalMeasurement(metric);
@@ -1377,18 +1422,21 @@ public class RingHealthBackend {
     }
 
     private void requestFinalMeasurement(HealthMetric metric) {
-        if (activeMeasurement != metric) return;
+        if (activeMeasurement != metric || measurementSaving || !measurementFinalizing) return;
+        long generation = measurementGeneration;
         measurementFinalizeAttempts++;
         enqueueControl(ControlRequest.response("finalize " + metric.name(), 0x6A,
                 ControlProtocol.stopMeasurement(metric, measurementLastRaw),
                 frame -> onStoppedMeasurementFrame(metric, frame), null,
                 () -> {
-                    if (activeMeasurement != metric) return;
+                    if (activeMeasurement != metric || measurementGeneration != generation || measurementSaving) return;
                     if (measurementFinalizeAttempts < FINAL_MEASUREMENT_ATTEMPTS
                             && gattConnected && notificationsReady) {
                         diagnostic("retry final measurement " + metric
                                 + " attempt=" + (measurementFinalizeAttempts + 1));
-                        worker.postDelayed(() -> requestFinalMeasurement(metric), 250L);
+                        worker.postDelayed(() -> {
+                            if (measurementGeneration == generation) requestFinalMeasurement(metric);
+                        }, 250L);
                     } else {
                         finishMeasurement("Timeout", false, false);
                     }
@@ -1401,15 +1449,16 @@ public class RingHealthBackend {
             reading = ControlProtocol.parseStoppedMeasurement(frame);
         } catch (IllegalArgumentException error) {
             diagnostic("final measurement parse error " + error.getMessage());
-            finishMeasurement("Timeout", false, false);
+            return false;
+        }
+        if (activeMeasurement != expected || measurementSaving || reading.metric() != expected) return false;
+        if (reading.errorCode() != 0) {
+            finishMeasurement(reading.errorCode() == 1 ? "Not worn" : "Error " + reading.errorCode(), false, false);
             return true;
         }
-        if (reading.metric() != expected) return false;
-        if (reading.errorCode() != 0 || !reading.valid()) {
-            finishMeasurement(reading.errorCode() == 0 ? "Timeout" : "Error " + reading.errorCode(),
-                    false, false);
-            return true;
-        }
+        // Zero/progress or invalid final responses do not end the read early.
+        // The existing bounded final-request retry handles missing valid data.
+        if (!reading.valid() || ControlProtocol.hasErrorBit(frame)) return false;
         measurementLastRaw = reading.rawValue();
         persistMeasurement(reading, false);
         return true;
@@ -1417,6 +1466,10 @@ public class RingHealthBackend {
 
     private void persistMeasurement(ControlProtocol.MeasurementReading reading, boolean sendStop) {
         HealthMetric metric = reading.metric();
+        if (activeMeasurement != metric || measurementSaving || !reading.valid()) return;
+        measurementSaving = true;
+        measurementStatus = "Saving";
+        publishSnapshot();
         long now = System.currentTimeMillis();
         HealthSampleEntity sample = HealthSampleEntity.manual(ringId(), metric.name(), now,
                 reading.value(), reading.rawValue());
@@ -1425,10 +1478,14 @@ public class RingHealthBackend {
         worker.removeCallbacks(measurementTimeout);
         databaseExecutor.execute(() -> {
             try {
-                dao.insertSample(sample);
+                long id = dao.insertSample(sample);
+                if (id > 0L) sample.id = id;
+                HealthSampleEntity persisted = dao.latest(metric.name());
+                if (persisted == null) throw new IllegalStateException("No saved sample");
                 worker.post(() -> {
-                    latest.put(metric, sample);
-                    diagnostic("measurement saved " + metric + " value=" + reading.value());
+                    latest.put(metric, persisted);
+                    if (id > 0L) history.add(0, sample);
+                    diagnostic("measurement saved " + metric + " value=" + reading.value() + " id=" + id);
                     if (measurementGeneration == generation && activeMeasurement == metric) {
                         finishMeasurement("Success", true, sendStop);
                     }
@@ -1436,6 +1493,7 @@ public class RingHealthBackend {
                 });
             } catch (RuntimeException failure) {
                 worker.post(() -> {
+                    diagnostic("measurement storage failed: " + safeMessage(failure));
                     if (measurementGeneration == generation && activeMeasurement == metric) {
                         finishMeasurement("Error saving", false, sendStop);
                     }
@@ -1448,17 +1506,22 @@ public class RingHealthBackend {
         HealthMetric metric = activeMeasurement;
         if (metric == null) return;
         worker.removeCallbacks(measurementTimeout);
-        worker.removeCallbacks(controlTimeout);
-        if (activeControl != null && activeControl.expectedOpcode == 0x69) activeControl = null;
+        if (activeControl != null && (activeControl.expectedOpcode == 0x69 || activeControl.expectedOpcode == 0x6A)) {
+            worker.removeCallbacks(controlTimeout);
+            activeControl = null;
+        }
         activeMeasurement = null;
+        measurementSaving = false;
+        measurementFinalizing = false;
         scheduledSpotActive = false;
         measurementStatus = status;
         measurementStartedAtEpochMs = 0L;
         measurementDeadlineAtEpochMs = 0L;
         publishSnapshot();
         if (sendStop && gattConnected && notificationsReady) {
-            enqueueControl(ControlRequest.fireAndForget("stop " + metric.name(),
+            controlRequests.addFirst(ControlRequest.fireAndForget("stop " + metric.name(),
                     ControlProtocol.stopMeasurement(metric, measurementLastRaw)));
+            drainControlQueue();
         } else {
             drainControlQueue();
         }
@@ -1501,7 +1564,8 @@ public class RingHealthBackend {
     }
 
     private void startHistorySync(SyncTrigger trigger) {
-        if (connectionState != ConnectionState.READY || activeMeasurement != null || syncing
+        if (connectionState != ConnectionState.READY || !gattConnected || !notificationsReady
+                || activeMeasurement != null || measurementSaving || syncing || autoSettingsUpdating || autoBatchTarget != null
                 || activeControl != null || !controlRequests.isEmpty()) {
             if (trigger == SyncTrigger.PERIODIC) {
                 queuePeriodicSync("waiting for active ring operation");
@@ -1513,9 +1577,10 @@ public class RingHealthBackend {
         }
         syncMetrics.clear();
         long now = System.currentTimeMillis();
+        boolean initialImport = trigger == SyncTrigger.PERIODIC && lastPeriodicSyncAt <= 0L;
         for (HealthMetric metric : HealthMetric.values()) {
             if (!capabilities.supportsHistory(metric)) continue;
-            if (trigger == SyncTrigger.MANUAL || shouldPeriodicallySync(metric, now)) {
+            if (trigger == SyncTrigger.MANUAL || initialImport || shouldPeriodicallySync(metric, now)) {
                 syncMetrics.add(metric);
             }
         }
@@ -1558,10 +1623,25 @@ public class RingHealthBackend {
         SyncRunEntity startedRun = syncRun;
         publishSnapshot();
         databaseExecutor.execute(() -> {
-            startedRun.id = dao.insertSyncRun(startedRun);
-            worker.post(() -> {
-                if (syncing && syncRun == startedRun) syncNextMetric();
-            });
+            try {
+                startedRun.id = dao.insertSyncRun(startedRun);
+                worker.post(() -> {
+                    if (syncing && syncRun == startedRun) syncNextMetric();
+                });
+            } catch (RuntimeException failure) {
+                worker.post(() -> {
+                    if (!syncing || syncRun != startedRun) return;
+                    diagnostic("history sync storage failed: " + safeMessage(failure));
+                    syncFailed.addAll(syncMetrics);
+                    stepFailed = stepSyncQueued;
+                    sleepFailed = sleepSyncQueued;
+                    syncMetrics.clear();
+                    stepSyncQueued = false;
+                    sleepSyncQueued = false;
+                    syncRun = null;
+                    finishHistorySync();
+                });
+            }
         });
     }
 
@@ -2057,7 +2137,7 @@ public class RingHealthBackend {
         if (completedTrigger == SyncTrigger.PERIODIC && scheduledSpotEnabled && periodicSyncEnabled
                 && gattConnected && notificationsReady && scheduledSpots.isEmpty() && !scheduledSpotActive) {
             long lastAttempt = preferences.getLong(PREF_SPOT_LAST, 0L);
-            if (completedAt - lastAttempt >= periodicSyncIntervalMinutes * 60_000L) {
+            if (!hadFailures && completedAt - lastAttempt >= periodicSyncIntervalMinutes * 60_000L) {
                 if (capabilities.supportsManual(HealthMetric.HRV)) scheduledSpots.add(HealthMetric.HRV);
                 if (capabilities.supportsManual(HealthMetric.STRESS)) scheduledSpots.add(HealthMetric.STRESS);
                 preferences.edit().putLong(PREF_SPOT_LAST, completedAt).apply();
@@ -2071,7 +2151,12 @@ public class RingHealthBackend {
                     syncCompleted, stepCompleted, sleepCompleted);
             completedRun.failedMetrics = joinSyncTargets(syncFailed, stepFailed, sleepFailed);
             completedRun.status = hadFailures ? "PARTIAL" : "SUCCESS";
-            databaseExecutor.execute(() -> dao.updateSyncRun(completedRun));
+            databaseExecutor.execute(() -> {
+                try { dao.updateSyncRun(completedRun); }
+                catch (RuntimeException failure) {
+                    worker.post(() -> diagnostic("sync summary storage failed: " + safeMessage(failure)));
+                }
+            });
         }
         publishSnapshot();
         refreshStorage();
@@ -2104,6 +2189,7 @@ public class RingHealthBackend {
             publishSnapshot();
             return;
         }
+        boolean newlyEnabled = enabled && !periodicSyncEnabled;
         periodicSyncEnabled = enabled;
         periodicSyncIntervalMinutes = intervalMinutes;
         preferences.edit()
@@ -2113,7 +2199,14 @@ public class RingHealthBackend {
         worker.removeCallbacks(periodicSyncDue);
         if (enabled) {
             periodicSyncStatus = "Scheduled";
-            scheduleNextPeriodicSync(System.currentTimeMillis());
+            long now = System.currentTimeMillis();
+            if (newlyEnabled || lastPeriodicSyncAt <= 0L) {
+                nextPeriodicSyncAt = now;
+                preferences.edit().putLong(PREF_PERIODIC_SYNC_NEXT, nextPeriodicSyncAt).apply();
+                ensurePeriodicSyncScheduled();
+            } else {
+                scheduleNextPeriodicSync(now);
+            }
         } else {
             clearPendingPeriodicSync();
             scheduledSpots.clear();
@@ -2134,7 +2227,7 @@ public class RingHealthBackend {
         }
         long now = System.currentTimeMillis();
         if (nextPeriodicSyncAt <= 0L) {
-            nextPeriodicSyncAt = PeriodicSyncPolicy.deadlineAfter(now, periodicSyncIntervalMinutes);
+            nextPeriodicSyncAt = PeriodicSyncPolicy.initialDeadline(now, lastPeriodicSyncAt, periodicSyncIntervalMinutes);
             preferences.edit().putLong(PREF_PERIODIC_SYNC_NEXT, nextPeriodicSyncAt).apply();
         }
         worker.postDelayed(periodicSyncDue, Math.max(0L, nextPeriodicSyncAt - now));
@@ -2498,6 +2591,7 @@ public class RingHealthBackend {
 
     private void refreshStorage() {
         databaseExecutor.execute(() -> {
+            try {
             List<HealthSampleEntity> recent = dao.samplesSince(
                     System.currentTimeMillis() - CHART_HISTORY_WINDOW_MS);
             List<SleepSessionEntity> recentSleep = dao.recentSleepSessions(30);
@@ -2523,6 +2617,12 @@ public class RingHealthBackend {
                 latestSleep = nextLatestSleep;
                 publishSnapshot();
             });
+            } catch (RuntimeException failure) {
+                worker.post(() -> {
+                    diagnostic("health storage read failed: " + safeMessage(failure));
+                    publishSnapshot();
+                });
+            }
         });
     }
 
@@ -2554,7 +2654,7 @@ public class RingHealthBackend {
         RingHealthSnapshot snapshot = new RingHealthSnapshot(connectionState, ringName, ringAddress,
                 bonded, gattConnected, notificationsReady, batteryPercent, batteryCharging, capabilities,
                 autoSettings,
-                activeMeasurement, measurementStatus,
+                activeMeasurement, measurementStatus, lastMeasurementMetric, lastMeasurementScheduled,
                 measurementStartedAtEpochMs, measurementDeadlineAtEpochMs,
                 syncing, syncStatus,
                 periodicSyncEnabled, periodicSyncIntervalMinutes, periodicSyncStatus,

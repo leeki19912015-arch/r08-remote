@@ -386,8 +386,7 @@ public final class MainActivity extends Activity {
             else service.openAppMenu();
         });
         button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
-        for (String action : List.of(RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
-                RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT)) {
+        for (String action : List.of(RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE)) {
             button(quick, ActionLabels.label(this, action), () -> {
                 RingService service = RingService.active;
                 if (service == null) accessibilityGuide();
@@ -508,27 +507,50 @@ public final class MainActivity extends Activity {
     private void accessibilityGuide() {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(20), dp(8), dp(20), dp(10));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(tr("접근성 활성화", "Enable accessibility"))
-                .setView(body).setNegativeButton(tr("닫기", "Close"), null).create();
-        heading(body, tr("1. 접근성에서 R08 선택", "1. Select R08 in Accessibility"), 16);
-        button(body, tr("접근성 열기 (1)", "Accessibility (1)"), () -> {
+        body.setPadding(dp(22), dp(20), dp(22), dp(14));
+        body.setBackground(round(SURFACE, 24));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(body).create();
+        heading(body, tr("접근성 활성화", "Enable accessibility"), 21);
+        TextView hint = text(body, tr("접근성에서 R08을 켜세요.", "Enable R08 in Accessibility."), MUTED);
+        hint.setTextSize(14);
+        guideButton(body, tr("접근성 열기", "Open accessibility"), true, () -> {
             dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
-        heading(body, tr("2. 차단된 경우 ⋮ → 제한된 설정 허용", "2. If blocked: ⋮ → Allow restricted settings"), 16);
-        button(body, tr("앱 정보 (2)", "App info (2)"), () -> {
+        TextView restricted = text(body, tr("차단되면 앱 정보 → ⋮ → 제한된 설정 허용 후 다시 접근성을 열어주세요.",
+                "If blocked: App info → ⋮ → Allow restricted settings, then reopen Accessibility."), MUTED);
+        restricted.setTextSize(13);
+        restricted.setPadding(0, dp(16), 0, dp(2));
+        guideButton(body, tr("앱 정보", "App info"), true, () -> {
             dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + getPackageName())));
         });
-        heading(body, tr("3. 접근성에서 R08 켜기", "3. Enable R08 in Accessibility"), 16);
-        primary(body, tr("접근성 열기 (3)", "Accessibility (3)"), () -> {
-            dialog.dismiss();
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        });
+        guideButton(body, tr("닫기", "Close"), false, dialog::dismiss);
         dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int width = Math.min(dp(400), getResources().getDisplayMetrics().widthPixels - dp(32));
+            dialog.getWindow().setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void guideButton(LinearLayout parent, String label, boolean primaryAction, Runnable action) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(label);
+        b.setTextSize(15);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setTextColor(primaryAction ? ON_ACCENT : INK);
+        b.setStateListAnimator(null);
+        b.setBackgroundTintList(null);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x22555555), round(primaryAction ? ACCENT : LINE, 14), null));
+        b.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.topMargin = dp(10);
+        parent.addView(b, params);
     }
 
     private void gestureRow(LinearLayout parent, String label, String value, Runnable action) {
@@ -913,8 +935,7 @@ public final class MainActivity extends Activity {
         }
         Collections.addAll(actions, RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN,
                 RemoteSettings.CLICK_CENTER, RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE,
-                RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
-                RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT);
+                RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE);
         List<String> labels = new ArrayList<>();
         for (String action : actions) {
             labels.add(ActionLabels.label(this, action));
