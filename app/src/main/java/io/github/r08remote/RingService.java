@@ -38,14 +38,19 @@ public final class RingService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final RingInput recognizer = new RingInput(handler, this::onGesture, this::gestureEnabled,
             () -> settings.gestureWindow());
-    private static final int WAKE_TAP_WINDOW_MS = 480;
     private final RingInput wakeRecognizer = new RingInput(handler, this::onWakeGesture,
-            gesture -> gesture == RemoteSettings.Gesture.TRIPLE,
-            () -> Math.max(WAKE_TAP_WINDOW_MS, settings.gestureWindow()));
+            gesture -> !RemoteSettings.NONE.equals(settings.gesture(gesture)),
+            () -> settings.gestureWindow());
     private final WakeRequest wakeRequest = new WakeRequest();
     private PowerManager power;
     private KeyguardManager keyguard;
     private long wakeWindowId;
+    private String pendingWakeAction;
+    private MediaKeyGuard mediaGuard;
+    private PowerManager.WakeLock inputWakeLock;
+    private long lastAcceptedDownTime = -1;
+    private int lastAcceptedCode = -1;
+    private int lastAcceptedDevice = Integer.MIN_VALUE;
     private static final int MAX_QUEUED_TOUCHES = 3;
     private final ArrayDeque<String> touches = new ArrayDeque<>();
     private boolean touchRunning;
@@ -81,6 +86,7 @@ public final class RingService extends AccessibilityService {
             } else {
                 scheduleWakeCheck(0);
             }
+            refreshMediaGuard();
         }
     };
     private void deviceChanged(int id,String kind){
@@ -91,10 +97,28 @@ public final class RingService extends AccessibilityService {
             lastDeviceId = Integer.MIN_VALUE;
         }
         if(device!=null&&settings!=null&&settings.matches(device)){RingInput.note("HID "+kind+": "+device.getName());refreshFilter();}
+        refreshMediaGuard();
     }
+
     void refreshFilter(){
         android.accessibilityservice.AccessibilityServiceInfo info=getServiceInfo();
-        if(info!=null){info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;setServiceInfo(info);RingInput.note("Key filter: "+((info.flags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS)!=0)+" / capability: "+((info.getCapabilities()&android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS)!=0));}
+        if (info != null && (info.flags & android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) == 0) {
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+            setServiceInfo(info);
+            RingInput.note("Key filter enabled");
+        }
+    }
+
+    void refreshMediaGuard() {
+        if (mediaGuard == null || settings == null || power == null) return;
+        boolean ringPresent = false;
+        for (int id : InputDevice.getDeviceIds()) {
+            if (settings.matches(InputDevice.getDevice(id))) {
+                ringPresent = true;
+                break;
+            }
+        }
+        mediaGuard.setWanted(settings.screenOffGuard() && ringPresent && !power.isInteractive());
     }
     @Override
     protected void onServiceConnected() {
@@ -102,6 +126,11 @@ public final class RingService extends AccessibilityService {
         windows = getSystemService(WindowManager.class);
         power = getSystemService(PowerManager.class);
         keyguard = getSystemService(KeyguardManager.class);
+        if (inputWakeLock != null && inputWakeLock.isHeld()) inputWakeLock.release();
+        inputWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "r08:gesture");
+        inputWakeLock.setReferenceCounted(false);
+        if (mediaGuard != null) mediaGuard.stop();
+        mediaGuard = new MediaKeyGuard(this, handler, event -> handleRingKey(event, true));
         restrictedInput = !canAct();
         active = this;
         refreshFilter();
@@ -114,14 +143,30 @@ public final class RingService extends AccessibilityService {
             registerReceiver(screenState, filter);
             watching = true;
         }
+        refreshMediaGuard();
         RingInput.note(Lang.text("접근성 서비스 연결됨","Accessibility service connected"));
     }
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        return handleRingKey(event, false);
+    }
+
+    private boolean handleRingKey(KeyEvent event, boolean fromMediaSession) {
         InputDevice device = event.getDevice();
         if (settings == null || !settings.matches(device)) {
+            if (fromMediaSession && event.getAction() == KeyEvent.ACTION_DOWN) {
+                RingInput.note("MediaSession: non-ring/unknown device " + event.getDeviceId());
+            }
             return false;
+        }
+        if (RingInput.supports(event.getKeyCode()) && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getRepeatCount() == 0 && !event.isCanceled()) {
+            if (lastAcceptedDevice == event.getDeviceId() && lastAcceptedCode == event.getKeyCode()
+                    && lastAcceptedDownTime == event.getDownTime()) return true;
+            lastAcceptedDevice = event.getDeviceId();
+            lastAcceptedCode = event.getKeyCode();
+            lastAcceptedDownTime = event.getDownTime();
         }
         if (lastDeviceId != event.getDeviceId()) {
             recognizer.reset();
@@ -137,10 +182,19 @@ public final class RingService extends AccessibilityService {
         }
         restrictedInput = restricted;
         RingInput.log(event);
-        boolean tapKey = RingInput.isTapKey(event.getKeyCode());
-        if (restricted || (tapKey && wakeRecognizer.hasPendingTaps())) {
-            if (tapKey) wakeRecognizer.accept(event);
-            return RingInput.supports(event.getKeyCode());
+        if (fromMediaSession && event.getAction() == KeyEvent.ACTION_DOWN) {
+            RingInput.note("MediaSession: " + KeyEvent.keyCodeToString(event.getKeyCode()));
+        }
+        if (restricted || wakeRecognizer.hasPendingInput()) {
+            if (RingInput.supports(event.getKeyCode())) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                        && !event.isCanceled() && !MainActivity.diagnosticsActive && inputWakeLock != null) {
+                    inputWakeLock.acquire(settings.gestureWindow() + 350L);
+                }
+                if (!MainActivity.diagnosticsActive) wakeRecognizer.accept(event);
+                return true;
+            }
+            return false;
         }
         wakeRecognizer.reset();
         if (RingInput.supports(event.getKeyCode())) {
@@ -180,6 +234,7 @@ public final class RingService extends AccessibilityService {
     }
 
     void resetInput() {
+        if (inputWakeLock != null && inputWakeLock.isHeld()) inputWakeLock.release();
         touches.clear();
         clearPendingActions();
         recognizer.reset();
@@ -188,7 +243,7 @@ public final class RingService extends AccessibilityService {
     }
 
     private boolean canAct() {
-        return power.isInteractive() && !keyguard.isKeyguardLocked();
+        return power != null && keyguard != null && power.isInteractive() && !keyguard.isKeyguardLocked();
     }
 
     private void onGesture(RemoteSettings.Gesture gesture) {
@@ -214,12 +269,17 @@ public final class RingService extends AccessibilityService {
 
     private void onWakeGesture(RemoteSettings.Gesture gesture) {
         RingInput.noteGesture(gesture);
+        if (MainActivity.diagnosticsActive) return;
+        String action = settings.gesture(gesture);
+        if (RemoteSettings.NONE.equals(action)) return;
         long now = SystemClock.elapsedRealtime();
         if (wakeRequest.current(now) != 0) return;
+        pendingWakeAction = action;
         long id = wakeRequest.begin(now);
-        RingInput.note(Lang.text("잠금 상태에서 세 번 탭 수신", "Triple tap received while locked or asleep"));
+        RingInput.note(Lang.text("화면 꺼짐/잠금 동작: ", "Screen-off/locked action: ") + ActionLabels.label(this, action));
         if (!canAct() && !tryLaunch(new Intent(this, WakeMenuActivity.class)
                 .putExtra(WakeMenuActivity.EXTRA_REQUEST, id)
+                .putExtra(WakeMenuActivity.EXTRA_ACTION, ActionLabels.label(this, action))
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))) {
             RingInput.note(Lang.text("깨우기 화면을 열지 못했습니다.", "Could not open the wake screen."));
         }
@@ -256,22 +316,27 @@ public final class RingService extends AccessibilityService {
     boolean completeWakeRequest(long id) {
         if (!wakeRequest.complete(id, SystemClock.elapsedRealtime(),
                 power.isInteractive(), keyguard.isKeyguardLocked())) return false;
+        String action = pendingWakeAction;
+        boolean wakeActivityVisible = wakeWindowId == id;
         cancelWakeMenu();
         restrictedInput = false;
         resetInput();
-        handler.post(() -> {
-            if (active == this && canAct()) openAppMenu();
-        });
+        refreshMediaGuard();
+        handler.postDelayed(() -> {
+            if (active == this && canAct() && action != null && !MainActivity.diagnosticsActive) runAction(action);
+        }, wakeActivityVisible && isTouchAction(action) ? 180L : 0L);
         return true;
     }
 
     void cancelWakeRequest(long id) {
+        if (hasWakeRequest(id)) pendingWakeAction = null;
         wakeRequest.cancel(id);
         scheduleWakeCheck(0);
     }
 
     private void cancelWakeMenu() {
         wakeRequest.clear();
+        pendingWakeAction = null;
         wakeWindowId = 0;
         handler.removeCallbacks(awaitUnlock);
     }
@@ -477,7 +542,7 @@ public final class RingService extends AccessibilityService {
     }
 
     private void dispatchPendingActions() {
-        if (!canAct() || MainActivity.diagnosticsActive) {
+        if (active != this || !canAct() || MainActivity.diagnosticsActive) {
             clearPendingActions();
             return;
         }
@@ -611,6 +676,7 @@ public final class RingService extends AccessibilityService {
             unregisterReceiver(screenState);
             watching = false;
         }
+        if (mediaGuard != null) { mediaGuard.stop(); mediaGuard = null; }
         cancelWakeMenu();
         resetInput();
         if (active == this) {

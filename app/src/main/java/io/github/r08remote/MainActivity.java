@@ -385,11 +385,28 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
         gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
+        gestureRow(controls, tr("화면 꺼짐 입력 보호", "Screen-off input guard"),
+                settings.screenOffGuard() ? tr("켜짐", "On") : tr("꺼짐", "Off"), this::pickScreenOffGuard);
 
         LinearLayout appearance = card();
         heading(appearance, tr("화면 설정", "Appearance"), 19);
         gestureRow(appearance, tr("테마", "Theme"),
                 dark ? tr("다크", "Dark") : tr("라이트", "Light"), this::pickTheme);
+    }
+
+    private void pickScreenOffGuard() {
+        new AlertDialog.Builder(this).setTitle(tr("화면 꺼짐 입력 보호", "Screen-off input guard"))
+                .setMessage(tr("화면이 꺼지면 R08이 미디어 키 수신을 요청합니다. 기기에 따라 다른 이어폰의 재생 버튼에 영향을 줄 수 있습니다.",
+                        "When the screen is off, R08 requests media-button routing. Other headset media controls may be affected."))
+                .setNegativeButton(tr("꺼짐", "Off"), (dialog, index) -> setScreenOffGuard(false))
+                .setPositiveButton(tr("켜짐", "On"), (dialog, index) -> setScreenOffGuard(true))
+                .show();
+    }
+
+    private void setScreenOffGuard(boolean enabled) {
+        settings.setScreenOffGuard(enabled);
+        if (RingService.active != null) RingService.active.refreshMediaGuard();
+        render();
     }
 
     private void pickTheme() {
@@ -413,7 +430,7 @@ public final class MainActivity extends Activity {
                 "Use swipes to drag the screen and taps to select or go back."), MUTED);
         primary(setup, tr("화면 조작 빠른 설정", "Set up screen controls"), this::confirmScreenControls);
         gestureRow(setup, tr("다중 입력 간격", "Multi-gesture timing"),
-                timingLabel(settings.gestureWindow()), this::pickGestureTiming);
+                timingLabel(settings.gestureWindow()) + " · " + settings.gestureWindow() + " ms", this::pickGestureTiming);
 
         LinearLayout swipes = card();
         heading(swipes, tr("스와이프", "Swipes"), 19);
@@ -745,6 +762,7 @@ public final class MainActivity extends Activity {
 
     private String timingLabel(int value) {
         return switch (value) {
+            case RingInput.TURBO_WINDOW_MS -> tr("초고속", "Ultra fast");
             case RingInput.FAST_WINDOW_MS -> tr("빠르게", "Fast");
             case RingInput.RELAXED_WINDOW_MS -> tr("여유 있게", "Relaxed");
             case RingInput.SLOW_WINDOW_MS -> tr("느리게", "Slow");
@@ -754,10 +772,10 @@ public final class MainActivity extends Activity {
     }
 
     private void pickGestureTiming() {
-        int[] values = {RingInput.FAST_WINDOW_MS, RingInput.BALANCED_WINDOW_MS,
+        int[] values = {RingInput.TURBO_WINDOW_MS, RingInput.FAST_WINDOW_MS, RingInput.BALANCED_WINDOW_MS,
                 RingInput.RELAXED_WINDOW_MS, RingInput.SLOW_WINDOW_MS, RingInput.EXTRA_SLOW_WINDOW_MS};
         String[] labels = new String[values.length];
-        int selected = 1;
+        int selected = 2;
         for (int index = 0; index < values.length; index++) {
             labels[index] = timingLabel(values[index]) + " · " + values[index] + " ms";
             if (settings.gestureWindow() == values[index]) selected = index;

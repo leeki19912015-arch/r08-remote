@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 public final class WakeMenuActivity extends Activity {
     static final String EXTRA_REQUEST = "wake_request";
+    static final String EXTRA_ACTION = "wake_action";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable checkState = this::advance;
     private KeyguardManager keyguard;
@@ -60,7 +61,7 @@ public final class WakeMenuActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         TextView heading = new TextView(this);
-        heading.setText(Lang.text("R08 앱 선택", "R08 app picker"));
+        heading.setText("R08");
         heading.setTextSize(24);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setTextColor(dark ? Color.WHITE : 0xff18181b);
@@ -68,8 +69,9 @@ public final class WakeMenuActivity extends Activity {
         body.addView(heading, -1, -2);
 
         TextView message = new TextView(this);
-        message.setText(Lang.text("잠금을 해제하면 앱 선택 창이 열립니다.",
-                "Unlock your phone to open the app picker."));
+        String action = getIntent().getStringExtra(EXTRA_ACTION);
+        message.setText(Lang.text("잠금을 해제하면 지정된 동작을 실행합니다.",
+                "Unlock your phone to run the assigned action.") + (action == null ? "" : "\n" + action));
         message.setTextColor(dark ? 0xffa1a1aa : 0xff52525b);
         message.setTextSize(16);
         message.setGravity(Gravity.CENTER);

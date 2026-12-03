@@ -19,6 +19,7 @@ import static io.github.r08remote.RemoteSettings.Gesture.*;
 final class RingInput {
     private static final int MAX_LOG_ENTRIES = 100;
     private static final int MAX_GESTURES = 12;
+    static final int TURBO_WINDOW_MS = 160;
     static final int FAST_WINDOW_MS = 240;
     static final int BALANCED_WINDOW_MS = 320;
     static final int RELAXED_WINDOW_MS = 420;
@@ -79,8 +80,11 @@ final class RingInput {
         return gestureFor(keyCode) == TAP;
     }
 
-    boolean hasPendingTaps() {
-        return taps > 0 && SystemClock.uptimeMillis() - lastTapTime < window.getAsInt();
+    boolean hasPendingInput() {
+        long now = SystemClock.uptimeMillis();
+        int interval = window.getAsInt();
+        return (taps > 0 && now - lastTapTime < interval)
+                || (swipes > 0 && now - lastSwipeTime < interval);
     }
 
     static boolean supports(int keyCode) {

@@ -105,6 +105,14 @@ final class RemoteSettings {
         preferences.edit().putBoolean("dark_theme", dark).apply();
     }
 
+    boolean screenOffGuard() {
+        return preferences.getBoolean("screen_off_guard", true);
+    }
+
+    void setScreenOffGuard(boolean enabled) {
+        preferences.edit().putBoolean("screen_off_guard", enabled).apply();
+    }
+
     int gestureWindow() {
         return preferences.getInt("gesture_window", RingInput.BALANCED_WINDOW_MS);
     }
