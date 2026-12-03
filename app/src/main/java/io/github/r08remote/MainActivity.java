@@ -108,7 +108,11 @@ public final class MainActivity extends Activity {
                 : tr("접근성 설정이 필요해요", "Enable accessibility"));
         String device = ring == null ? tr("입력 장치가 감지되지 않았습니다.", "No ring input device detected.")
                 : ring.getName();
-        liveStatus.setText(device + (ringReady && RingInput.lastRingInput > 0
+        com.anezium.ringhealth.RingHealthSnapshot health = RingHealthRuntime.snapshot();
+        String battery = health == null || health.batteryPercent < 0 ? "" : "\n"
+                + tr("반지 배터리 ", "Ring battery ") + health.batteryPercent + "%"
+                + (health.batteryCharging ? tr(" · 충전 중", " · Charging") : "");
+        liveStatus.setText(device + battery + (ringReady && RingInput.lastRingInput > 0
                 ? "\n" + tr("최근 제스처 · ", "Last gesture · ") + RingInput.lastGesture : ""));
         connectionAction.setText(!enabled ? tr("접근성 설정", "Set up accessibility")
                 : ringReady ? tr("반지 입력 테스트", "Test ring input")
@@ -147,6 +151,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        RingHealthRuntime.uiActive(this, true);
         setDiagnosticsActive(diagnostics);
         if(RingService.active!=null)RingService.active.refreshFilter();
         RingInput.onLogChanged = () -> {
@@ -170,6 +175,7 @@ public final class MainActivity extends Activity {
         logRefreshPending = false;
         setDiagnosticsActive(false);
         localDiagnostic.reset();
+        RingHealthRuntime.uiActive(this, false);
         super.onPause();
     }
 
@@ -306,7 +312,7 @@ public final class MainActivity extends Activity {
         nav.setPadding(dp(9), dp(5), dp(9), dp(5));
         nav.setBackgroundColor(SURFACE);
         String[] labels = {tr("홈", "Home"), tr("제스처", "Gestures"),
-                tr("동작", "Actions"), tr("진단", "Debug")};
+                tr("동작", "Actions"), tr("진단", "Debug"), tr("건강", "Health")};
         for (int index = 0; index < labels.length; index++) {
             int destination = index;
             boolean selected = tab == destination;
@@ -317,7 +323,7 @@ public final class MainActivity extends Activity {
             button.setTextSize(12);
             button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             button.setCompoundDrawablesWithIntrinsicBounds(null,
-                    new NavIcon(index, selected ? ACCENT : MUTED), null, null);
+                    index == 4 ? null : new NavIcon(index, selected ? ACCENT : MUTED), null, null);
             button.setCompoundDrawablePadding(dp(3));
             button.setGravity(Gravity.CENTER);
             button.setMinWidth(0);
@@ -328,7 +334,10 @@ public final class MainActivity extends Activity {
             button.setBackground(new android.graphics.drawable.RippleDrawable(
                     ColorStateList.valueOf(0x2260917d), round(selected ? TINT : SURFACE, 17), null));
             button.setSelected(selected);
-            button.setOnClickListener(view -> selectTab(destination));
+            button.setOnClickListener(view -> {
+                if (destination == 4) startActivity(new Intent(this, HealthActivity.class));
+                else selectTab(destination);
+            });
             LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(0, -1, 1);
             if (index != 0) item.setMarginStart(dp(5));
             nav.addView(button, item);
@@ -377,6 +386,7 @@ public final class MainActivity extends Activity {
             else service.openAppMenu();
         });
         button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
+        button(quick, tr("건강", "Health"), () -> startActivity(new Intent(this, HealthActivity.class)));
 
         LinearLayout controls = card();
         heading(controls, tr("연결 관리", "Connection settings"), 19);
@@ -385,8 +395,9 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         button(controls, tr("접근성 설정", "Accessibility settings"), this::accessibilityGuide);
         gestureRow(controls, tr("입력 장치", "Input device"), selectedDeviceLabel(), this::pickDevice);
-        gestureRow(controls, tr("화면 꺼짐 입력 보호", "Screen-off input guard"),
-                settings.screenOffGuard() ? tr("켜짐", "On") : tr("꺼짐", "Off"), this::pickScreenOffGuard);
+        String[] guardModes = {tr("꺼짐", "Off"), tr("화면 꺼짐", "Screen off"), tr("항상", "Always")};
+        gestureRow(controls, tr("미디어 키 보호", "Media key guard"),
+                guardModes[settings.mediaGuardMode()], this::pickScreenOffGuard);
 
         LinearLayout appearance = card();
         heading(appearance, tr("화면 설정", "Appearance"), 19);
@@ -395,16 +406,22 @@ public final class MainActivity extends Activity {
     }
 
     private void pickScreenOffGuard() {
-        new AlertDialog.Builder(this).setTitle(tr("화면 꺼짐 입력 보호", "Screen-off input guard"))
-                .setMessage(tr("화면이 꺼지면 R08이 미디어 키 수신을 요청합니다. 기기에 따라 다른 이어폰의 재생 버튼에 영향을 줄 수 있습니다.",
-                        "When the screen is off, R08 requests media-button routing. Other headset media controls may be affected."))
-                .setNegativeButton(tr("꺼짐", "Off"), (dialog, index) -> setScreenOffGuard(false))
-                .setPositiveButton(tr("켜짐", "On"), (dialog, index) -> setScreenOffGuard(true))
-                .show();
+        String[] labels = {tr("꺼짐", "Off"), tr("화면 꺼짐만", "Screen-off only"), tr("항상", "Always")};
+        new AlertDialog.Builder(this).setTitle(tr("미디어 키 보호", "Media key guard"))
+                .setSingleChoiceItems(labels, settings.mediaGuardMode(), (dialog, index) -> {
+                    dialog.dismiss();
+                    if (index == 2) {
+                        new AlertDialog.Builder(this)
+                                .setMessage(tr("항상 보호하면 음악 및 다른 이어폰 버튼에 영향을 줄 수 있습니다. Android 기기에 따라 보호가 제한될 수 있습니다.",
+                                        "Always may affect music and other headset controls. Android may limit interception."))
+                                .setNegativeButton(tr("취소", "Cancel"), null)
+                                .setPositiveButton(tr("적용", "Apply"), (d, i) -> setMediaGuardMode(2)).show();
+                    } else setMediaGuardMode(index);
+                }).setNegativeButton(tr("취소", "Cancel"), null).show();
     }
 
-    private void setScreenOffGuard(boolean enabled) {
-        settings.setScreenOffGuard(enabled);
+    private void setMediaGuardMode(int mode) {
+        settings.setMediaGuardMode(mode);
         if (RingService.active != null) RingService.active.refreshMediaGuard();
         render();
     }
@@ -541,25 +558,17 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("HID").setMessage(out.toString()).setPositiveButton(Lang.text("닫기","Close"),null).show();
     }
     private void reconnectRing() {
-        if (android.os.Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 81);
+        if (!RingHealthRuntime.hasPermissions(this)) {
+            requestPermissions(RingHealthRuntime.permissions(), 81);
             return;
         }
-        if(RingBle.busy()) { android.widget.Toast.makeText(this,Lang.text("이미 연결 중입니다","Already connecting"),android.widget.Toast.LENGTH_SHORT).show(); return; }
-        RingBle.reconnect(this, status -> {
-            if (!RingBle.busy() && RingService.active != null) RingService.active.refreshFilter();
-            if (!isFinishing() && !isDestroyed()) {
-                updateStatus();
-                if (!RingBle.busy()) {
-                    android.widget.Toast.makeText(this, status, android.widget.Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
+        RingHealthRuntime.reconnect(this);
+        android.widget.Toast.makeText(this, tr("BLE 연결 요청", "BLE connection requested"), android.widget.Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == 81 && results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) reconnectRing();
+        if (requestCode == 81 && RingHealthRuntime.hasPermissions(this)) reconnectRing();
     }
 
     private void renderDiagnostics() {
@@ -702,7 +711,7 @@ public final class MainActivity extends Activity {
     private void showDetailedLog() {
         List<String> entries = RingInput.logs();
         Collections.reverse(entries);
-        String details = RingBle.status + (entries.isEmpty() ? "" : "\n\n" + String.join("\n", entries));
+        String details = RingHealthRuntime.connectionDescription() + (entries.isEmpty() ? "" : "\n\n" + String.join("\n", entries));
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setText(details);

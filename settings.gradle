@@ -7,3 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'R08 Remote'
 include ':app'
+
+include ':ring-health'

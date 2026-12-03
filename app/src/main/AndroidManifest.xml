@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
         <package android:name="com.openai.chatgpt" />
         <intent>
@@ -20,6 +21,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".HealthActivity" android:exported="false" />
+        <receiver android:name=".HealthAutosyncReceiver" android:exported="false" />
+        <receiver android:name=".HealthBootReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
         <activity android:name=".WakeMenuActivity" android:exported="false"
             android:excludeFromRecents="true" android:taskAffinity="" />
         <service android:name=".RingService"

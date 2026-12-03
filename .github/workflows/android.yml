@@ -20,9 +20,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;34.0.0
+          packages: platform-tools platforms;android-36 build-tools;34.0.0
           log-accepted-android-sdk-licenses: false
-      - run: ./gradlew :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+      - run: ./gradlew :ring-health:testDebugUnitTest :ring-health:lintDebug :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
       - uses: actions/upload-artifact@v4
         with:
           name: r08-remote-korean
@@ -87,4 +87,4 @@ jobs:
 
           gh release create "$TAG" "$KO" "$EN" SHA256SUMS.txt --repo "$REPO" \
             --title "R08 Remote $TAG" --prerelease "${create_args[@]}" \
-            --notes "Android 8.0+. Download one language APK below. / Android 8.0 이상. 아래에서 원하는 언어의 APK를 다운로드하세요."
+            --notes "Android 9.0+. Download one language APK below. / Android 9.0 이상. 아래에서 원하는 언어의 APK를 다운로드하세요."

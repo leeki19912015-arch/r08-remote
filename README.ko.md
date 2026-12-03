@@ -6,9 +6,9 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 
 ## APK 다운로드
 
-[한국어 APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-KO.apk) · [영어 APK](../../releases/download/v0.8.0/R08-Remote-v0.8.0-EN.apk)
+[한국어 APK](../../releases/download/v0.9.0/R08-Remote-v0.9.0-KO.apk) · [영어 APK](../../releases/download/v0.9.0/R08-Remote-v0.9.0-EN.apk)
 
-**0.8.0**는 **Android 8.0 이상**에서 설치할 수 있습니다. 두 APK는 앱 ID가 같으므로 원하는 언어 하나만 설치하세요. 디버그 서명 APK이며 기존 앱 위에 설치하려면 서명 키가 같아야 합니다.
+**0.9.0**는 **Android 9.0 이상**에서 설치할 수 있습니다. 두 APK는 앱 ID가 같으므로 원하는 언어 하나만 설치하세요. 디버그 서명 APK이며 기존 앱 위에 설치하려면 서명 키가 같아야 합니다.
 
 ## 반지 연결
 
@@ -32,7 +32,7 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 
 - 진단에 입력이 없으면 QRing을 종료하고 반지를 다시 연결한 뒤 **도구 → 입력 장치 목록**을 확인하세요. 자동으로 감지되지 않으면 반지를 직접 선택할 수 있습니다.
 - **도구 → 상세 로그 보기**에서 반지의 원시 키 이벤트와 연결 메시지를 확인할 수 있습니다. 로그는 메모리에 저장되며 직접 복사할 수 있습니다.
-- 홈 → 연결 관리 → 화면 꺼짐 입력 보호는 기본으로 켜져 있습니다. 선택한 반지가 연결되고 화면이 꺼지면 미디어 키 수신을 요청합니다. 실제 수신과 장치 식별은 기기별로 다르며 다른 이어폰의 미디어 버튼에 영향을 줄 수 있습니다. 필요하면 보호를 끄세요. 인식된 지정 동작은 화면을 깨운 뒤 정상적인 잠금 해제 후 실행합니다. 상세 로그에서 MediaSession 수신 및 지정 동작을 확인하세요.
+- 홈 → 연결 관리 → 미디어 키 보호는 기본으로 화면 꺼짐만 적용됩니다. 선택한 반지가 연결되고 화면이 꺼지면 미디어 키 수신을 요청합니다. 실제 수신과 장치 식별은 기기별로 다르며 다른 이어폰의 미디어 버튼에 영향을 줄 수 있습니다. 필요하면 보호를 끄세요. 인식된 지정 동작은 화면을 깨운 뒤 정상적인 잠금 해제 후 실행합니다. 상세 로그에서 MediaSession 수신 및 지정 동작을 확인하세요.
 
 ## 권한
 
@@ -40,12 +40,20 @@ R08 스마트 링으로 안드로이드 휴대폰을 조작합니다. 반지 제
 
 ## 소스에서 빌드
 
-JDK 17, Android SDK 35, Build Tools 34.0.0이 필요합니다.
+JDK 17, Android SDK 36, Build Tools 34.0.0이 필요합니다.
 
 ```sh
-./gradlew :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
+./gradlew :ring-health:testDebugUnitTest :ring-health:lintDebug :app:testKoreanDebugUnitTest :app:testEnglishDebugUnitTest :app:assembleKoreanDebug :app:assembleEnglishDebug :app:lintKoreanDebug :app:lintEnglishDebug
 ```
 
 APK는 `app/build/outputs/apk/{korean,english}/debug/`에 생성됩니다.
 
 미디어 키 매핑과 BLE 프로토콜은 [R08 Access Bridge](https://github.com/Anezium/R08-Access-Bridge)를 참고했습니다. 원본 [저작권 고지](app/src/main/assets/licenses/R08-Access-Bridge-NOTICE.txt)와 [Apache 2.0 라이선스](app/src/main/assets/licenses/R08-Access-Bridge-Apache-2.0.txt)를 APK에 포함합니다.
+
+## 건강 및 BLE 연결
+
+하단 건강 메뉴에서 심박수, 산소포화도, 피부 온도, HRV, 스트레스 수동 측정, 지원되는 자동 측정 설정, 기록 차트, 걸음 수, 수면 단계, 기록 동기화와 센서 측정 JSON 백업을 사용할 수 있습니다. 건강 정보는 의료 진단용이 아닙니다. 기본 자동 동기화는 꺼져 있으며 사용자가 활성화할 수 있습니다. 기록은 앱 내부에 저장되고 내보내기는 Android 파일 선택기를 사용합니다. 원본 백업 형식은 센서 샘플만 포함하고 걸음/수면은 포함하지 않습니다.
+
+공유 BLE 백엔드는 제스처 모드를 연결할 때마다 복원하며 자동 재연결을 수행합니다. 미디어 키 보호는 끄기/화면 꺼짐/항상 모드를 제공합니다. 안드로이드 9 이상 필요. 실제 센서 및 백그라운드 동작은 반지 펌웨어와 기기에 따라 다릅니다. QRing 연결 해제 후 R08을 사용하세요.
+
+원본: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Bridge/tree/5bfb1af555707a85f5acf31f1e1e18c11ae2b5e7/ring-health) (Apache-2.0).

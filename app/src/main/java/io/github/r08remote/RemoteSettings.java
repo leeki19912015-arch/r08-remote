@@ -119,12 +119,13 @@ final class RemoteSettings {
         preferences.edit().putBoolean("dark_theme", dark).apply();
     }
 
-    boolean screenOffGuard() {
-        return preferences.getBoolean("screen_off_guard", true);
+    int mediaGuardMode() {
+        int mode = preferences.getInt("media_guard_mode", preferences.getBoolean("screen_off_guard", true) ? 1 : 0);
+        return Math.max(0, Math.min(2, mode));
     }
 
-    void setScreenOffGuard(boolean enabled) {
-        preferences.edit().putBoolean("screen_off_guard", enabled).apply();
+    void setMediaGuardMode(int mode) {
+        preferences.edit().putInt("media_guard_mode", mode).apply();
     }
 
     int gestureWindow() {

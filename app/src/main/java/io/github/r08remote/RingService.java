@@ -85,6 +85,7 @@ public final class RingService extends AccessibilityService {
                 restrictedInput = true;
             } else {
                 scheduleWakeCheck(0);
+                RingHealthRuntime.resume(RingService.this);
             }
             refreshMediaGuard();
         }
@@ -96,7 +97,7 @@ public final class RingService extends AccessibilityService {
             resetInput();
             lastDeviceId = Integer.MIN_VALUE;
         }
-        if(device!=null&&settings!=null&&settings.matches(device)){RingInput.note("HID "+kind+": "+device.getName());refreshFilter();}
+        if(device!=null&&settings!=null&&settings.matches(device)){RingInput.note("HID "+kind+": "+device.getName());refreshFilter();RingHealthRuntime.resume(this);}
         refreshMediaGuard();
     }
 
@@ -118,7 +119,10 @@ public final class RingService extends AccessibilityService {
                 break;
             }
         }
-        mediaGuard.setWanted(settings.screenOffGuard() && ringPresent && !power.isInteractive());
+        com.anezium.ringhealth.RingHealthSnapshot health = RingHealthRuntime.snapshot();
+        if (health != null && health.bonded && health.gattConnected) ringPresent = true;
+        int mode = settings.mediaGuardMode();
+        mediaGuard.setWanted(ringPresent && (mode == 2 || (mode == 1 && !power.isInteractive())));
     }
     @Override
     protected void onServiceConnected() {
@@ -133,6 +137,7 @@ public final class RingService extends AccessibilityService {
         mediaGuard = new MediaKeyGuard(this, handler, event -> handleRingKey(event, true));
         restrictedInput = !canAct();
         active = this;
+        RingHealthRuntime.serviceActive(this, true);
         refreshFilter();
         if (!watching) {
             getSystemService(android.hardware.input.InputManager.class)
@@ -182,6 +187,9 @@ public final class RingService extends AccessibilityService {
         }
         restrictedInput = restricted;
         RingInput.log(event);
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            RingHealthRuntime.ringActivity(this);
+        }
         if (fromMediaSession && event.getAction() == KeyEvent.ACTION_DOWN) {
             RingInput.note("MediaSession: " + KeyEvent.keyCodeToString(event.getKeyCode()));
         }
@@ -681,6 +689,7 @@ public final class RingService extends AccessibilityService {
         resetInput();
         if (active == this) {
             active = null;
+            RingHealthRuntime.serviceActive(this, false);
         }
         super.onDestroy();
     }
