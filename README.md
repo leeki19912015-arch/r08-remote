@@ -6,9 +6,9 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 ## Download
 
-[English APK](../../releases/download/v0.9.0/R08-Remote-v0.9.0-EN.apk) · [Korean APK](../../releases/download/v0.9.0/R08-Remote-v0.9.0-KO.apk)
+[English APK](../../releases/download/v0.9.1/R08-Remote-v0.9.1-EN.apk) · [Korean APK](../../releases/download/v0.9.1/R08-Remote-v0.9.1-KO.apk)
 
-Version **0.9.0** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
+Version **0.9.1** requires **Android 9.0 or later**. The two APKs use the same app ID, so install one language. These APKs are debug-signed. Updating an installed build requires the same signing key.
 
 ## Connect the ring
 
@@ -57,3 +57,7 @@ Open Health for manual heart rate, SpO₂, skin temperature, HRV and stress, sup
 A single shared BLE backend restores input mode on connection and reconnects automatically. Media key guard supports Off / Screen-off only / Always. Android 9+ required. Sensor and background behavior depend on the ring firmware and phone. Disconnect QRing before using R08.
 
 Source: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Bridge/tree/5bfb1af555707a85f5acf31f1e1e18c11ae2b5e7/ring-health) (Apache-2.0).
+
+## AI and live translation shortcuts
+
+Assign GPT Live, Gemini Live, Google Live Translate, Bixby Voice or Default assistant in Gestures or Actions. Install and set up the target app, including its microphone permission. Configure translation languages and mode inside Google Translate first. Gemini and Translate do not have a confirmed public third-party Live intent; R08 opens the app and checks for the exact Live button via Accessibility for a bounded time. It stops if the phone locks, the target is left, or no unambiguous button is found. Bixby first requests an accessible voice intent; otherwise it opens Bixby Home. Actual voice mode depends on app and OS versions. Recheck Accessibility after upgrading. Screen contents are not stored or transmitted. The default assistant follows Android's current settings.

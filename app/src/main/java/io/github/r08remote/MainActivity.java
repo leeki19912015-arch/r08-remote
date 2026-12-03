@@ -386,6 +386,14 @@ public final class MainActivity extends Activity {
             else service.openAppMenu();
         });
         button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
+        for (String action : List.of(RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
+                RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT)) {
+            button(quick, ActionLabels.label(this, action), () -> {
+                RingService service = RingService.active;
+                if (service == null) accessibilityGuide();
+                else service.runAction(action);
+            });
+        }
         button(quick, tr("건강", "Health"), () -> startActivity(new Intent(this, HealthActivity.class)));
 
         LinearLayout controls = card();
@@ -894,7 +902,9 @@ public final class MainActivity extends Activity {
             actions.add(RemoteSettings.APP_MENU);
         }
         Collections.addAll(actions, RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN,
-                RemoteSettings.CLICK_CENTER, RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE);
+                RemoteSettings.CLICK_CENTER, RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE,
+                RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
+                RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT);
         List<String> labels = new ArrayList<>();
         for (String action : actions) {
             labels.add(ActionLabels.label(this, action));

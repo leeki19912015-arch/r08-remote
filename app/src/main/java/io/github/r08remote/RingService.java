@@ -36,6 +36,8 @@ public final class RingService extends AccessibilityService {
     static RingService active;
     private RemoteSettings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final LiveActionLauncher liveActions = new LiveActionLauncher(this, handler,
+            () -> active == this && canAct() && !MainActivity.diagnosticsActive);
     private final RingInput recognizer = new RingInput(handler, this::onGesture, this::gestureEnabled,
             () -> settings.gestureWindow());
     private final RingInput wakeRecognizer = new RingInput(handler, this::onWakeGesture,
@@ -77,6 +79,7 @@ public final class RingService extends AccessibilityService {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                liveActions.cancel();
                 // The first ring key can arrive before Android broadcasts SCREEN_OFF.
                 if (!restrictedInput) {
                     cancelWakeMenu();
@@ -169,6 +172,7 @@ public final class RingService extends AccessibilityService {
                 && event.getRepeatCount() == 0 && !event.isCanceled()) {
             if (lastAcceptedDevice == event.getDeviceId() && lastAcceptedCode == event.getKeyCode()
                     && lastAcceptedDownTime == event.getDownTime()) return true;
+            liveActions.cancel();
             lastAcceptedDevice = event.getDeviceId();
             lastAcceptedCode = event.getKeyCode();
             lastAcceptedDownTime = event.getDownTime();
@@ -242,6 +246,7 @@ public final class RingService extends AccessibilityService {
     }
 
     void resetInput() {
+        liveActions.cancel();
         if (inputWakeLock != null && inputWakeLock.isHeld()) inputWakeLock.release();
         touches.clear();
         clearPendingActions();
@@ -532,6 +537,7 @@ public final class RingService extends AccessibilityService {
     void runAction(String action) {
         if (!canAct()) { toast(Lang.text("잠금을 먼저 해제하세요.","Unlock your phone first.")); return; }
         if (RemoteSettings.NONE.equals(action)) return;
+        liveActions.cancel();
         if (isTouchAction(action)) {
             queueTouch(action);
             return;
@@ -563,12 +569,15 @@ public final class RingService extends AccessibilityService {
     }
 
     private void executeAction(String action) {
+        liveActions.cancel();
         switch (action) {
             case RemoteSettings.MENU -> openMenu();
             case RemoteSettings.APP_MENU -> openAppMenu();
             case RemoteSettings.HOME -> global(GLOBAL_ACTION_HOME);
             case RemoteSettings.BACK -> global(GLOBAL_ACTION_BACK);
             case RemoteSettings.GPT_LIVE -> ChatGptVoice.launch(this);
+            case RemoteSettings.GEMINI_LIVE, RemoteSettings.TRANSLATE_LIVE,
+                    RemoteSettings.BIXBY_VOICE, RemoteSettings.SYSTEM_ASSISTANT -> liveActions.launch(action);
             default -> {
                 if (action.startsWith(RemoteSettings.APP_PREFIX)) {
                     String packageName = action.substring(RemoteSettings.APP_PREFIX.length());

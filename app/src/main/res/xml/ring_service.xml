@@ -2,5 +2,7 @@
     android:accessibilityFlags="flagRequestFilterKeyEvents"
     android:canRequestFilterKeyEvents="true"
     android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:accessibilityEventTypes="typeWindowStateChanged"
     android:description="@string/service_description"
     android:settingsActivity="io.github.r08remote.MainActivity" />

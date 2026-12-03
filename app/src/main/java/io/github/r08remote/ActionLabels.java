@@ -15,6 +15,10 @@ final class ActionLabels {
             case RemoteSettings.CLICK_CENTER -> Lang.text("화면 가운데 탭", "Tap screen center");
             case RemoteSettings.BACK -> Lang.text("뒤로 가기","Back");
             case RemoteSettings.GPT_LIVE -> "GPT Live";
+            case RemoteSettings.GEMINI_LIVE -> "Gemini Live";
+            case RemoteSettings.TRANSLATE_LIVE -> Lang.text("구글 실시간 번역", "Google Live Translate");
+            case RemoteSettings.BIXBY_VOICE -> Lang.text("빅스비 음성 호출", "Bixby Voice");
+            case RemoteSettings.SYSTEM_ASSISTANT -> Lang.text("기본 AI 비서", "Default assistant");
             default -> packageLabel(context, action);
         };
     }
