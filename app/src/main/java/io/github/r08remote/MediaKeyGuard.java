@@ -31,6 +31,11 @@ final class MediaKeyGuard {
     private boolean watching;
     private long lastClaim;
     private final Runnable releaseClip = this::releaseSilence;
+    private boolean forwarding;
+    private final Runnable resumeAfterForwarding = () -> {
+        forwarding = false;
+        claim();
+    };
     private final Runnable reclaim = () -> {
         if (wanted && SystemClock.uptimeMillis() - lastClaim >= 1500L) claim();
     };
@@ -82,7 +87,7 @@ final class MediaKeyGuard {
     }
 
     private void claim() {
-        if (!wanted || session == null) return;
+        if (!wanted || session == null || forwarding) return;
         lastClaim = SystemClock.uptimeMillis();
         try {
             session.setActive(true);
@@ -118,8 +123,31 @@ final class MediaKeyGuard {
         }
     }
 
+    void togglePlayback() {
+        if (audio == null) return;
+        try {
+            if (session != null) {
+                // Yield the media button to Android's current player for both key events.
+                forwarding = true;
+                session.setActive(false);
+                releaseSilence();
+            }
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        } catch (RuntimeException failure) {
+            RingInput.note("Media play/pause failed: " + failure);
+        } finally {
+            if (forwarding) {
+                handler.removeCallbacks(resumeAfterForwarding);
+                handler.postDelayed(resumeAfterForwarding, 350L);
+            }
+        }
+    }
+
     void stop() {
         wanted = false;
+        forwarding = false;
+        handler.removeCallbacks(resumeAfterForwarding);
         handler.removeCallbacks(reclaim);
         releaseSilence();
         if (watching && audio != null) {

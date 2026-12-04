@@ -12,7 +12,8 @@ final class ActionLabels {
             case RemoteSettings.HOME -> Lang.text("홈 화면","Home");
             case RemoteSettings.DRAG_UP -> Lang.text("위로 드래그", "Drag up");
             case RemoteSettings.DRAG_DOWN -> Lang.text("아래로 드래그", "Drag down");
-            case RemoteSettings.ACTIVATE -> Lang.text("선택 항목 실행 (Enter)", "Activate selection (Enter)");
+            case RemoteSettings.ACTIVATE -> Lang.text("선택 항목 실행", "Activate selection");
+            case RemoteSettings.MEDIA_PLAY_PAUSE -> Lang.text("재생 / 일시정지", "Play / pause");
             case RemoteSettings.FOCUS_PREVIOUS -> Lang.text("이전 항목 선택", "Select previous item");
             case RemoteSettings.FOCUS_NEXT -> Lang.text("다음 항목 선택", "Select next item");
             case RemoteSettings.BACK -> Lang.text("뒤로 가기","Back");

@@ -23,6 +23,7 @@ final class RemoteSettings {
     static final String DRAG_UP = "drag_up";
     static final String DRAG_DOWN = "drag_down";
     static final String ACTIVATE = "activate";
+    static final String MEDIA_PLAY_PAUSE = "media_play_pause";
     static final String FOCUS_PREVIOUS = "focus_previous";
     static final String FOCUS_NEXT = "focus_next";
     static final String GPT_LIVE = "gpt_live";
@@ -38,7 +39,7 @@ final class RemoteSettings {
     enum Gesture {
         UP(Lang.text("위로 스와이프","Swipe up"), NONE),
         DOWN(Lang.text("아래로 스와이프","Swipe down"), NONE),
-        TAP(Lang.text("한 번 탭","Tap ×1"), NONE),
+        TAP(Lang.text("한 번 탭","Tap ×1"), MEDIA_PLAY_PAUSE),
         DOUBLE(Lang.text("두 번 탭","Tap ×2"), NONE),
         TRIPLE(Lang.text("세 번 탭","Tap ×3"), APP_MENU),
         QUADRUPLE(Lang.text("네 번 탭","Tap ×4"), NONE),
@@ -152,7 +153,7 @@ final class RemoteSettings {
         preferences.edit()
                 .putString(Gesture.UP.name(), DRAG_UP)
                 .putString(Gesture.DOWN.name(), DRAG_DOWN)
-                .putString(Gesture.TAP.name(), ACTIVATE)
+                .putString(Gesture.TAP.name(), MEDIA_PLAY_PAUSE)
                 .putString(Gesture.DOUBLE.name(), BACK)
                 .apply();
     }

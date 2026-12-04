@@ -314,6 +314,10 @@ public final class RingService extends AccessibilityService {
         if (MainActivity.diagnosticsActive) return;
         String action = settings.gesture(gesture);
         if (RemoteSettings.NONE.equals(action)) return;
+        if (RemoteSettings.MEDIA_PLAY_PAUSE.equals(action)) {
+            if (mediaGuard != null) mediaGuard.togglePlayback();
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         if (wakeRequest.current(now) != 0) return;
         pendingWakeAction = action;
@@ -636,6 +640,9 @@ public final class RingService extends AccessibilityService {
             case RemoteSettings.APP_MENU -> openAppMenu();
             case RemoteSettings.HOME -> global(GLOBAL_ACTION_HOME);
             case RemoteSettings.BACK -> global(GLOBAL_ACTION_BACK);
+            case RemoteSettings.MEDIA_PLAY_PAUSE -> {
+                if (mediaGuard != null) mediaGuard.togglePlayback();
+            }
             case RemoteSettings.GPT_LIVE -> ChatGptVoice.launch(this);
             case RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE -> liveActions.launch(action);
             default -> {

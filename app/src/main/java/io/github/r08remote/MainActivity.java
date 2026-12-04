@@ -839,8 +839,8 @@ public final class MainActivity extends Activity {
 
     private void confirmScreenControls() {
         new AlertDialog.Builder(this).setTitle(tr("기본 설정 복원", "Restore defaults"))
-                .setMessage(tr("스와이프는 화면 이동, 한 번 탭은 선택 항목 실행, 두 번 탭은 뒤로 가기로 복원합니다. 다른 설정은 유지됩니다.",
-                        "Restore screen drags, single-tap activation and double-tap Back. Other settings stay unchanged."))
+                .setMessage(tr("위·아래 스와이프는 화면 이동, 한 번 탭은 재생 / 일시정지, 두 번 탭은 뒤로 가기로 설정합니다.",
+                        "Set up/down swipes to screen drags, single tap to Play / pause, and double tap to Back."))
                 .setNegativeButton(tr("취소", "Cancel"), null)
                 .setPositiveButton(tr("적용", "Apply"), (dialog, which) -> {
                     settings.applyScreenControls();
@@ -968,6 +968,7 @@ public final class MainActivity extends Activity {
             actions.add(RemoteSettings.APP_MENU);
         }
         Collections.addAll(actions, RemoteSettings.DRAG_UP, RemoteSettings.DRAG_DOWN,
+                RemoteSettings.MEDIA_PLAY_PAUSE,
                 RemoteSettings.FOCUS_PREVIOUS, RemoteSettings.FOCUS_NEXT, RemoteSettings.ACTIVATE,
                 RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE,
                 RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE);

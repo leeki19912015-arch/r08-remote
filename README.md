@@ -22,7 +22,7 @@ Install one language APK on **Android 9.0 or later**. **v0.9.6** introduces a de
 - Choose **Home → Appearance → Theme** to switch between Light and Dark.
 
 - **Triple tap** opens the installed-app picker by default. Swipe up or down to move, tap once to open the selected app, and tap twice to close the picker.
-- In **Gestures → Restore defaults**, swipe up and down become screen drags, single tap activates the focused item, and double tap goes back. You can assign each gesture separately.
+- In **Gestures → Restore defaults**, swipe up and down become screen drags, single tap toggles media playback, and double tap goes back. You can assign each gesture separately.
 - Configure ten gestures: swipe up/down, one to four taps, one tap + up/down, and two taps + up/down. Plain swipes no longer wait for a second or third swipe. A matching configured tap+swipe shortcut consumes the pending taps and swipe as one action. Unassigned shortcuts do not consume ordinary gestures.
 - **Input timing**: 420/550/700 ms (default 550 ms). Tap+swipe gets an extra 150 ms, with a 75 ms tap-bounce filter. Plain swipes remain immediate. Previous 160/240/320 ms settings map to 550 ms.
 - On upgrade, old double-swipe bindings migrate to one tap + swipe; triple-swipe bindings migrate to two taps + swipe in the same direction. Existing tap and single-swipe bindings, including the triple-tap app picker, are preserved. New shortcuts otherwise start unassigned.
@@ -74,4 +74,4 @@ After enabling Accessibility and returning to the app, or pressing Close in the 
 
 ### Activate selection
 
-Activate selection (Enter) replaces the old center tap, including existing assignments. It clicks an accessibility- or input-focused control. With no suitable focus, the first selectable item is focused without clicking (tap again to activate). There is no blind center-screen tap. Select previous/next item can optionally be assigned to swipes. Only the active window's accessibility information is used; screen contents are not stored or transmitted. Apps without accessible controls may not support activation.
+Activate selection clicks an accessibility- or input-focused control. With no suitable focus, the first tap focuses the first selectable item and the next tap activates it. Select previous/next item can optionally be assigned to swipes. Only the active window's accessibility information is used. Apps without accessible controls may have limited support.
