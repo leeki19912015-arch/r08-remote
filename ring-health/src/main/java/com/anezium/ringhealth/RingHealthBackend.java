@@ -74,7 +74,7 @@ import java.util.function.Consumer;
 public class RingHealthBackend {
     public interface Listener { void onSnapshot(RingHealthSnapshot snapshot); }
 
-    /** Optional host-owned startup command, serialized after Health setup. */
+    /** Optional host-owned startup command, serialized before Health queries. */
     protected static final class HostBootstrapCommand {
         private final String label;
         private final int responseOpcode;
@@ -1025,6 +1025,38 @@ public class RingHealthBackend {
         temperatureSettings = null;
         autoSettingsUpdating = false;
         autoSettingsStatus = "Reading from ring";
+        List<HostBootstrapCommand> commands = additionalBootstrapCommands();
+        if (commands == null || commands.isEmpty()) {
+            enqueueHealthBootstrap("bootstrap complete");
+        } else {
+            enqueueHostBootstrap(commands, 0, true, true);
+        }
+    }
+
+    private void enqueueHostBootstrap(List<HostBootstrapCommand> commands, int index,
+                                      boolean acknowledged, boolean canRetry) {
+        if (index == commands.size()) {
+            if (!acknowledged && canRetry) {
+                diagnostic("host input setup not acknowledged; retrying once");
+                enqueueHostBootstrap(commands, 0, true, false);
+                return;
+            }
+            String result = acknowledged ? "host input setup acknowledged" : "host input setup unconfirmed";
+            diagnostic(result);
+            enqueueHealthBootstrap(result);
+            return;
+        }
+        HostBootstrapCommand command = commands.get(index);
+        enqueueControl(ControlRequest.response(command.label, command.responseOpcode, command.frame,
+                frame -> !ControlProtocol.hasErrorBit(frame),
+                () -> enqueueHostBootstrap(commands, index + 1, acknowledged, canRetry),
+                () -> {
+                    diagnostic("no successful response for " + command.label);
+                    enqueueHostBootstrap(commands, index + 1, false, canRetry);
+                }, CONTROL_TIMEOUT_MS));
+    }
+
+    private void enqueueHealthBootstrap(String inputStatus) {
         enqueueControl(ControlRequest.response("set time", 0x01,
                 ControlProtocol.setTime(ZonedDateTime.now()), frame -> {
                     Capabilities timeSupport = ControlProtocol.parseTimeSupport(frame);
@@ -1074,26 +1106,12 @@ public class RingHealthBackend {
                     batteryPercent = ControlProtocol.parseBatteryPercent(frame);
                     batteryCharging = ControlProtocol.parseBatteryCharging(frame);
                     return true;
-                }, this::enqueueAdditionalBootstrapCommands, true));
+                }, () -> markReady(inputStatus), true));
     }
 
-    private void enqueueAdditionalBootstrapCommands() {
-        List<HostBootstrapCommand> commands = additionalBootstrapCommands();
-        if (commands == null || commands.isEmpty()) {
-            markReady();
-            return;
-        }
-        for (int index = 0; index < commands.size(); index++) {
-            HostBootstrapCommand command = commands.get(index);
-            Runnable finished = index == commands.size() - 1 ? this::markReady : null;
-            enqueueControl(ControlRequest.response(command.label, command.responseOpcode,
-                    command.frame, frame -> true, finished, true));
-        }
-    }
-
-    private void markReady() {
+    private void markReady(String detail) {
         resetReconnectWindow();
-        setState(ConnectionState.READY, "bootstrap complete");
+        setState(ConnectionState.READY, detail);
         refreshStorage();
     }
 
