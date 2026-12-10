@@ -897,6 +897,10 @@ public class RingHealthBackend {
             rememberTarget(device);
             connectGatt(device);
         } else if (state == BluetoothDevice.BOND_NONE) {
+            if (reconnectPaused) {
+                closeGatt();
+                resetReconnectWindow();
+            }
             setState(ConnectionState.UNPAIRED, "bond removed or failed");
             startScan();
         }
@@ -927,11 +931,13 @@ public class RingHealthBackend {
 
     private void handleConnectionState(BluetoothGatt callbackGatt, int status, int newState) {
         diagnostic("connection state=" + newState + " status=" + status);
+        if (callbackGatt != gatt) {
+            callbackGatt.close();
+            return;
+        }
         if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-            if (callbackGatt != gatt) {
-                callbackGatt.close();
-                return;
-            }
+            // A background connection can arrive long after the direct retry window.
+            if (reconnectPaused) resetReconnectWindow();
             gattConnected = true;
             setState(ConnectionState.DISCOVERING_SERVICES, "GATT connected");
             armGattSetupTimeout();
@@ -939,8 +945,12 @@ public class RingHealthBackend {
             return;
         }
         if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-            if (callbackGatt == gatt) handleDisconnected("status=" + status);
-            else callbackGatt.close();
+            if (reconnectPaused) {
+                closeGatt();
+                setState(ConnectionState.WAITING_FOR_WAKE, "background reconnect ended; status=" + status);
+            } else {
+                handleDisconnected("status=" + status);
+            }
         }
     }
 
@@ -2486,12 +2496,30 @@ public class RingHealthBackend {
         notificationsReady = false;
         notificationDescriptorsRemaining = 0;
         reconnectPaused = true;
+        boolean waitingInBackground = waitForBondedRing();
         setState(ConnectionState.WAITING_FOR_WAKE,
-                reason + "; retries paused after " + RECONNECT_WINDOW_MS / 1000L + "s");
+                reason + "; direct retries paused after " + RECONNECT_WINDOW_MS / 1000L + "s"
+                        + (waitingInBackground ? "; waiting for ring via Android Bluetooth" : ""));
+    }
+
+    private boolean waitForBondedRing() {
+        if (targetDevice == null || !hasConnectPermission() || adapter == null
+                || !adapter.isEnabled()) return false;
+        try {
+            if (targetDevice.getBondState() != BluetoothDevice.BOND_BONDED) return false;
+            // Android waits for the peer to become available. Only direct connects use
+            // a connection watchdog. Discovery gets its normal timeout on connection.
+            gatt = targetDevice.connectGatt(context, true, gattCallback, BluetoothDevice.TRANSPORT_LE);
+            return gatt != null;
+        } catch (SecurityException | IllegalStateException error) {
+            diagnostic("background reconnect unavailable: " + error.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private void resumeConnectionAttempts(String reason) {
-        if (!started || !reconnectPaused) return;
+        // The ACL-connected broadcast can arrive before the pending GATT callback.
+        if (!started || !reconnectPaused || gatt != null) return;
         resetReconnectWindow();
         setState(ConnectionState.DISCONNECTED_RETRYING, reason + "; resuming retries");
         connectIfPossible();

@@ -32,6 +32,7 @@ Install one language APK on **Android 9.0 or later**. **v0.9.6** introduces a de
 
 - If Debug shows no input, close QRing, reconnect the ring, and check **Tools → Input devices**. Select the ring manually if auto-detection misses it.
 - **Tools → Show detailed log** shows the ring’s raw key events and connection messages. The log is stored in memory and can be copied manually.
+- If gestures stop after idle, check the Health connection status and Debug after waking the phone. **Waiting for ring wake** points to BLE recovery. If gestures only fail with the display off, check **Block default music controls** and look for MediaSession entries. Firmware can also affect which gestures the ring emits. Disconnect QRing after checking for ring firmware updates there.
 - Home → Connection settings → Block default music controls defaults to screen-off only. R08 requests media-button routing while the display is off and the selected ring is connected. Routing and device identification vary by phone. Other headset controls may be affected; turn the guard off if needed. Recognized mapped gestures wake the display and run after normal unlock. Check MediaSession and mapped-action entries in the detailed log.
 
 ## Permissions
@@ -55,6 +56,8 @@ The media-key mapping and BLE protocol reference come from [R08 Access Bridge](h
 Open Health for manual heart rate, SpO₂, skin temperature, HRV and stress, supported automatic measurement settings, sensor history charts, steps, sleep stages, history sync and sensor-sample JSON backups. Wellness only, not a medical device. History autosync is on by default (existing explicit Off is respected); records are stored locally and export uses Android's document picker. The upstream backup format includes sensor samples, not steps or sleep.
 
 A single shared BLE backend restores input mode on connection and reconnects automatically. Block default music controls supports Off / Screen-off only / Always. Android 9+ required. Sensor and background behavior depend on the ring firmware and phone. Disconnect QRing before using R08.
+
+After two minutes of direct BLE connection attempts, Android can wait in the background for the bonded ring to become available. The ring keeps its configured touch sleep timer.
 
 Source: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Bridge/tree/5bfb1af555707a85f5acf31f1e1e18c11ae2b5e7/ring-health) (Apache-2.0).
 
