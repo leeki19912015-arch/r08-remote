@@ -1,6 +1,9 @@
 plugins {
     id("com.android.library")
 }
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
 android {
     namespace = "com.anezium.ringhealth"
     compileSdk = 36
