@@ -101,7 +101,11 @@ public final class RingService extends AccessibilityService {
                 restrictedInput = true;
             } else {
                 scheduleWakeCheck(0);
-                RingHealthRuntime.resume(RingService.this);
+                if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                    RingHealthRuntime.screenOn(RingService.this);
+                } else {
+                    RingHealthRuntime.resume(RingService.this);
+                }
             }
             refreshMediaGuard();
         }

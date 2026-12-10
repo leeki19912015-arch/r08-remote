@@ -25,6 +25,7 @@ final class RingHealthRuntime {
     private static boolean started, service, alarmActive;
     private static int uiOwners;
     private static long batteryAt = -240_000L, resumeAt = -1_000L;
+    private static long inputActivityAt;
     private static ConnectionState previousState;
     private static PowerManager.WakeLock measurementLock;
     private static final Runnable idle = () -> {
@@ -67,6 +68,7 @@ final class RingHealthRuntime {
         if (!busy(snapshot)) maybeIdle();
         if (previousState != snapshot.connectionState) {
             previousState = snapshot.connectionState;
+            if (previousState == ConnectionState.READY) inputActivityAt = SystemClock.elapsedRealtime();
             RingInput.note("BLE: " + snapshot.connectionState.name());
             if (RingService.active != null) RingService.active.refreshMediaGuard();
         }
@@ -161,12 +163,23 @@ final class RingHealthRuntime {
 
     static void ringActivity(Context context) {
         long now = SystemClock.elapsedRealtime();
+        inputActivityAt = now;
         if (now - resumeAt >= 1_000L) resume(context);
         if (started && current != null && current.connectionState == ConnectionState.READY
                 && !busy(current) && now - batteryAt >= 240_000L) {
             batteryAt = now;
             backend.requestBatteryRefresh();
         }
+    }
+
+    static void screenOn(Context context) {
+        resume(context);
+        if (!started || !hasPermissions(context) || current == null
+                || current.connectionState != ConnectionState.READY || busy(current)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - inputActivityAt < RemoteHealthBackend.TOUCH_SLEEP_MINUTES * 60_000L) return;
+        inputActivityAt = now;
+        backend.wakeInputAfterIdle();
     }
 
     static boolean beginAlarm(Context context) {

@@ -699,9 +699,7 @@ public class RingHealthBackend {
     /** Requests a fresh battery frame through the same serialized R08 command queue. */
     public void requestBatteryRefresh() {
         worker.post(() -> {
-            if (connectionState != ConnectionState.READY || !gattConnected || !notificationsReady
-                    || activeMeasurement != null || measurementSaving || syncing || autoSettingsUpdating
-                    || autoBatchTarget != null || activeControl != null || !controlRequests.isEmpty()) return;
+            if (!readyForIdleControl()) return;
             enqueueControl(ControlRequest.response("battery refresh", 0x03,
                     ControlProtocol.readBattery(), frame -> {
                         batteryPercent = ControlProtocol.parseBatteryPercent(frame);
@@ -710,6 +708,28 @@ public class RingHealthBackend {
                         return true;
                     }, null, true));
         });
+    }
+
+    private boolean readyForIdleControl() {
+        return connectionState == ConnectionState.READY && gattConnected && notificationsReady
+                && activeMeasurement == null && !measurementSaving && !syncing && !autoSettingsUpdating
+                && autoBatchTarget == null && activeControl == null && controlRequests.isEmpty();
+    }
+
+    /** Sends an optional input recovery command only when no Health work owns the control queue. */
+    protected final void submitIdleHostCommand(HostBootstrapCommand command) {
+        worker.post(() -> {
+            if (!started || !readyForIdleControl()) return;
+            enqueueControl(ControlRequest.response(command.label, command.responseOpcode, command.frame,
+                    frame -> !ControlProtocol.hasErrorBit(frame),
+                    () -> publishHostCommandResult(command, "acknowledged"),
+                    () -> publishHostCommandResult(command, "unconfirmed"), CONTROL_TIMEOUT_MS));
+        });
+    }
+
+    private void publishHostCommandResult(HostBootstrapCommand command, String result) {
+        diagnostic(command.label + ": " + result);
+        publishSnapshot();
     }
 
     /** Removes the bonded R08 after closing this backend's GATT connection. */
