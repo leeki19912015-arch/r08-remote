@@ -92,8 +92,8 @@ jobs:
           : "${R08_KEYSTORE_PASSWORD:?Missing release keystore password}"
           : "${R08_KEY_ALIAS:?Missing release key alias}"
           : "${R08_KEY_PASSWORD:?Missing release key password}"
-          # R08 Remote release certificate introduced in v0.9.6.
-          EXPECTED="4fdb1e700150d79564e62dc7edf9fc8411ff7451634eb3631197ea7df99ed9b4"
+          # R08 Remote release certificate introduced in v0.9.9.
+          EXPECTED="8a7a26a47ec168234bb974145091325261935e88fe71cb0045e8906346671c7f"
           keystore=$(mktemp)
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$R08_KEYSTORE_BASE64" | base64 --decode > "$keystore"

@@ -8,7 +8,7 @@ Use an R08 smart ring to control an Android phone. Assign ring gestures to open 
 
 [Download the English or Korean APK from GitHub Releases](../../releases)
 
-Install one language APK on **Android 9.0 or later**. **v0.9.6** introduces a dedicated release certificate. To move from a debug-signed build (**v0.9.5 or earlier**), uninstall it before installing the new APK. Before uninstalling, you can export sensor measurements as JSON in Health settings. That backup excludes step history, sleep history, and app settings.
+Install one language APK on **Android 9.0 or later**. **v0.9.9** introduces a new release certificate. To move from any earlier official build, uninstall it before installing the new APK. Before uninstalling, you can export sensor measurements as JSON in Health settings. That backup excludes step history, sleep history, and app settings.
 
 ## Connect the ring
 
