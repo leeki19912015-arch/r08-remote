@@ -1,0 +1,17 @@
+name: Attach signed v0.9.9 APKs
+on:
+  push:
+    branches: [release-assets/v0.9.9]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sha256sum --check SHA256SUMS.txt
+      - run: gh release upload v0.9.9 R08-Remote-v0.9.9-KO.apk R08-Remote-v0.9.9-EN.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
