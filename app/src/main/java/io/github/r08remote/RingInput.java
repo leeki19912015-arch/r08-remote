@@ -153,7 +153,7 @@ final class RingInput {
             return;
         }
         if (event.getAction() == KeyEvent.ACTION_UP) {
-            if (lastCode == event.getKeyCode()) pressReleased = true;
+            if (samePress) pressReleased = true;
             return;
         }
         // Use receipt time, as upstream does; delayed or reused HID timestamps are unreliable.

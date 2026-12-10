@@ -164,6 +164,9 @@ final class RingHealthRuntime {
     static void ringActivity(Context context) {
         long now = SystemClock.elapsedRealtime();
         inputActivityAt = now;
+        if (started && current != null && current.connectionState == ConnectionState.WAITING_FOR_WAKE) {
+            backend.onRingInputWhileWaiting();
+        }
         if (now - resumeAt >= 1_000L) resume(context);
         if (started && current != null && current.connectionState == ConnectionState.READY
                 && !busy(current) && now - batteryAt >= 240_000L) {

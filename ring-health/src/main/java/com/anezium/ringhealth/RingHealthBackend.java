@@ -248,13 +248,13 @@ public class RingHealthBackend {
     };
 
     private final Runnable reconnectRunnable = () -> {
-        if (!started || adapter == null || !adapter.isEnabled() || gattConnected || scanning) return;
+        if (!started || adapter == null || !adapter.isEnabled() || gatt != null || scanning
+                || reconnectPaused || connectionState == ConnectionState.BONDING) return;
         if (reconnectWindowRemainingMillis() <= 0L) {
             pauseReconnects("retry window expired");
             return;
         }
-        if (targetDevice != null) connectGatt(targetDevice);
-        else connectIfPossible();
+        connectIfPossible();
     };
 
     private final Runnable gattSetupTimeout = () -> {
@@ -696,6 +696,16 @@ public class RingHealthBackend {
         worker.post(() -> resumeConnectionAttempts("wake event"));
     }
 
+    /** A key from the selected HID device is evidence that the ring is awake. */
+    public void onRingInputWhileWaiting() {
+        worker.post(() -> {
+            if (!started || !reconnectPaused || !hasConnectPermission()
+                    || adapter == null || !adapter.isEnabled()) return;
+            closeGatt();
+            resumeConnectionAttempts("ring key received");
+        });
+    }
+
     /** Requests a fresh battery frame through the same serialized R08 command queue. */
     public void requestBatteryRefresh() {
         worker.post(() -> {
@@ -913,6 +923,7 @@ public class RingHealthBackend {
         bonded = state == BluetoothDevice.BOND_BONDED;
         publishSnapshot();
         if (bonded) {
+            if (gatt != null && device.equals(targetDevice)) return;
             resetReconnectWindow();
             rememberTarget(device);
             connectGatt(device);
@@ -929,6 +940,7 @@ public class RingHealthBackend {
     private void connectGatt(BluetoothDevice device) {
         if (!started || reconnectPaused || adapter == null || !adapter.isEnabled()
                 || !hasConnectPermission()) return;
+        cancelPendingReconnect();
         beginReconnectWindow();
         if (reconnectWindowRemainingMillis() <= 0L) {
             pauseReconnects("connection retry window expired");
