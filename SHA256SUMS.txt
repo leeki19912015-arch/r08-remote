@@ -1,0 +1,2 @@
+27a018ba9f2a79fa05d8ea65ff5939005a251882d3ec05851daa0c0f502d1b6b  R08-Remote-v0.9.10-EN.apk
+bedbbacaa7f6e2a571e7d9c838b5a4b727e730a51a3e0fe86b0af22be1ecf98e  R08-Remote-v0.9.10-KO.apk
