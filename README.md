@@ -12,8 +12,8 @@ Install one language APK on **Android 9.0 or later**. **v0.9.9** introduces a ne
 
 ## Connect the ring
 
-1. Pair one R08 in Android Bluetooth settings and close QRing.
-2. Open R08, grant Nearby devices access if prompted, and tap **Reconnect ring**. The app configures the ring to send media keys.
+1. Open R08 and tap **Pair and connect ring** on Home (also in Connection settings). Grant Nearby devices access, enable Bluetooth if prompted, keep the ring nearby and touch it or place it on its charger.
+2. Confirm Android's pairing request if shown. The app searches for R08, saves the address after a successful bond and configures the ring to send media keys. QRing is not required for this flow; disconnect it if it is using the ring. If the ring is not found or pairing is cancelled, wake it and tap Pair and connect ring again. If BLE is connected but Android has not exposed the HID input, try the app's Bluetooth settings shortcut and check the input-device list. Firmware/phone compatibility still needs real-device testing.
 3. Enable **R08** in **Settings → Accessibility → Installed apps**. If Android blocks the switch after a manual install, open **Settings → Apps → R08 → ⋮ → Allow restricted settings**, then return to Accessibility. [Android help](https://support.google.com/android/answer/12623953)
 4. Open **Debug** and tap or swipe on the ring. The screen shows the last recognized gesture and recent history. Leave Debug to run the assigned actions.
 
@@ -39,7 +39,7 @@ Install one language APK on **Android 9.0 or later**. **v0.9.9** introduces a ne
 
 ## Permissions
 
-Accessibility receives the selected ring’s key events and executes assigned navigation. Nearby devices access configures the paired ring.
+Accessibility receives the selected ring’s key events and executes assigned navigation. Nearby devices access discovers, pairs and configures the ring (Android 11 and earlier require location permission for BLE scanning).
 
 ## Build from source
 

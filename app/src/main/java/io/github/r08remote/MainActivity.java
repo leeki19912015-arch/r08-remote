@@ -2,6 +2,9 @@ package io.github.r08remote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -75,6 +78,8 @@ public final class MainActivity extends Activity {
     private boolean ringReady;
     private boolean accessibilitySetupPending;
     private static final int RECOVER_PERMISSION_REQUEST = 82;
+    private static final int REGISTER_PERMISSION_REQUEST = 83;
+    private static final int ENABLE_BLUETOOTH_REQUEST = 84;
     private boolean ko(){return BuildConfig.KOREAN;}
     private String tr(String korean,String english){return ko()?korean:english;}
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -114,20 +119,49 @@ public final class MainActivity extends Activity {
             liveStatus.setTextColor(ringReady ? ACCENT : MUTED);
             return;
         }
+        com.anezium.ringhealth.RingHealthSnapshot health = RingHealthRuntime.snapshot();
+        boolean paired = health != null && health.bonded;
         connectionTitle.setText(ringReady ? tr("반지 연결됨", "Ring connected")
+                : !paired && ring == null ? tr("반지 등록 및 연결", "Pair and connect ring")
                 : enabled ? tr("반지 연결 확인", "Connect your ring")
                 : tr("접근성 설정이 필요해요", "Enable accessibility"));
         String device = ring == null ? tr("입력 장치가 감지되지 않았습니다.", "No ring input device detected.")
                 : ring.getName();
-        com.anezium.ringhealth.RingHealthSnapshot health = RingHealthRuntime.snapshot();
         String battery = health == null || health.batteryPercent < 0 ? "" : "\n"
                 + tr("반지 배터리 ", "Ring battery ") + health.batteryPercent + "%"
                 + (health.batteryCharging ? tr(" · 충전 중", " · Charging") : "");
-        liveStatus.setText(device + battery + (ringReady && RingInput.lastRingInput > 0
+        String connection = registrationStatus(health);
+        liveStatus.setText(device + (connection.isEmpty() ? "" : "\n" + connection)
+                + battery + (ringReady && RingInput.lastRingInput > 0
                 ? "\n" + tr("최근 제스처 · ", "Last gesture · ") + RingInput.lastGesture : ""));
-        connectionAction.setText(!enabled ? tr("접근성 설정", "Set up accessibility")
+        connectionAction.setText(!paired && ring == null ? tr("반지 등록 및 연결", "Pair and connect ring")
+                : !enabled ? tr("접근성 설정", "Set up accessibility")
                 : ringReady ? tr("반지 입력 테스트", "Test ring input")
                 : tr("반지 다시 연결", "Reconnect ring"));
+    }
+
+    private String registrationStatus(com.anezium.ringhealth.RingHealthSnapshot health) {
+        if (!RingHealthRuntime.hasPermissions(this)) {
+            return tr("주변 기기 권한 필요", "Nearby devices permission required");
+        }
+        if (health == null) return "";
+        return switch (health.connectionState) {
+            case SCANNING -> tr("반지 검색 중 · 반지를 터치하거나 충전기에 올려 주세요",
+                    "Searching · touch the ring or place it on its charger");
+            case BONDING -> tr("페어링 중 · Android 연결 요청을 확인해 주세요",
+                    "Pairing · confirm Android's pairing request");
+            case CONNECTING_GATT, DISCOVERING_SERVICES, ENABLING_NOTIFICATIONS, INITIALIZING ->
+                    tr("반지 연결 및 초기 설정 중", "Connecting and configuring ring");
+            case READY -> ringReady ? "" : tr("BLE 연결 완료 · 반지 입력 및 접근성 상태 확인",
+                    "BLE connected · check ring input and accessibility");
+            case WAITING_FOR_WAKE -> tr("반지 깨우기 대기 · 반지를 터치하거나 다시 연결해 주세요",
+                    "Waiting for ring · touch it or reconnect");
+            case UNPAIRED -> tr("반지 미등록 · 등록 및 연결을 눌러 주세요",
+                    "Not paired · tap Pair and connect ring");
+            case DISCONNECTED_RETRYING -> tr("반지 연결 대기 중", "Waiting for ring connection");
+            case FATAL_ERROR -> tr("반지 연결 실패 · 다른 링 앱 연결을 종료한 뒤 다시 시도해 주세요",
+                    "Connection failed · disconnect other ring apps and retry");
+        };
     }
 
     private boolean diagnostics;
@@ -381,7 +415,10 @@ public final class MainActivity extends Activity {
         liveStatus = text(identity, "", MUTED);
         liveStatus.setTextSize(13);
         connectionAction = primary(setup, "", () -> {
-            if (RingService.active == null) {
+            com.anezium.ringhealth.RingHealthSnapshot health = RingHealthRuntime.snapshot();
+            if (!ringReady && (health == null || !health.bonded) && !hasRingInput()) {
+                registerRing();
+            } else if (RingService.active == null) {
                 accessibilityGuide();
             } else if (ringReady) {
                 showDiagnostics(true);
@@ -409,6 +446,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout controls = card();
         heading(controls, tr("연결 관리", "Connection settings"), 19);
+        button(controls, tr("반지 등록 및 연결", "Pair and connect ring"), this::registerRing);
         button(controls, tr("반지 다시 연결", "Reconnect ring"), this::reconnectRing);
         button(controls, tr("블루투스 설정", "Bluetooth settings"),
                 () -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
@@ -635,6 +673,46 @@ public final class MainActivity extends Activity {
         updateStatus();
     }
 
+    private boolean hasRingInput() {
+        for (int id : InputDevice.getDeviceIds()) {
+            if (settings.matches(InputDevice.getDevice(id))) return true;
+        }
+        return false;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void registerRing() {
+        if (!RingHealthRuntime.hasPermissions(this)) {
+            requestPermissions(RingHealthRuntime.permissions(), REGISTER_PERMISSION_REQUEST);
+            return;
+        }
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null) {
+            android.widget.Toast.makeText(this, tr("블루투스를 지원하지 않는 기기입니다.",
+                    "Bluetooth is unavailable on this device."), android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            try {
+                startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), ENABLE_BLUETOOTH_REQUEST);
+            } catch (android.content.ActivityNotFoundException | SecurityException error) {
+                startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            }
+            return;
+        }
+        RingHealthRuntime.registerRing(this);
+        android.widget.Toast.makeText(this, tr("반지를 가까이 두고 터치하세요. 페어링 요청이 뜨면 승인하세요.",
+                "Keep the ring nearby, touch it and confirm the pairing request."),
+                android.widget.Toast.LENGTH_LONG).show();
+        updateStatus();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ENABLE_BLUETOOTH_REQUEST && resultCode == RESULT_OK) registerRing();
+    }
+
     private void reconnectRing() {
         if (!RingHealthRuntime.hasPermissions(this)) {
             requestPermissions(RingHealthRuntime.permissions(), 81);
@@ -648,6 +726,17 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == 81 && RingHealthRuntime.hasPermissions(this)) reconnectRing();
         else if (requestCode == RECOVER_PERMISSION_REQUEST && RingHealthRuntime.hasPermissions(this)) recoverAfterAccessibility();
+        else if (requestCode == REGISTER_PERMISSION_REQUEST) {
+            if (RingHealthRuntime.hasPermissions(this)) registerRing();
+            else new AlertDialog.Builder(this)
+                    .setTitle(tr("주변 기기 권한 필요", "Nearby devices permission required"))
+                    .setMessage(tr("반지를 검색하고 등록하려면 권한을 허용해 주세요. Android 11 이하는 위치 권한이 필요합니다.",
+                            "Allow permission to find and pair the ring. Android 11 and older require location permission."))
+                    .setPositiveButton(tr("앱 설정", "App settings"), (dialog, which) ->
+                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:" + getPackageName()))))
+                    .setNegativeButton(tr("닫기", "Close"), null).show();
+        }
     }
 
     private void renderDiagnostics() {

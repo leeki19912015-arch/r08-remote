@@ -102,6 +102,7 @@ public class RingHealthBackend {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private static final long SCAN_TIMEOUT_MS = 25_000L;
+    private static final long BOND_TIMEOUT_MS = 45_000L;
     private static final long GATT_CONNECTION_TIMEOUT_MS = 20_000L;
     private static final long GATT_SERVICE_DISCOVERY_TIMEOUT_MS = 12_000L;
     private static final long GATT_OPERATION_TIMEOUT_MS = 8_000L;
@@ -247,6 +248,17 @@ public class RingHealthBackend {
         scheduleReconnect("scan timeout");
     };
 
+    private final Runnable bondTimeout = () -> {
+        if (!started || connectionState != ConnectionState.BONDING || targetDevice == null) return;
+        if (hasConnectPermission() && targetDevice.getBondState() == BluetoothDevice.BOND_BONDED) {
+            onBondState(targetDevice, BluetoothDevice.BOND_BONDED);
+        } else {
+            // Do not repeatedly prompt after a cancelled or unanswered pairing request.
+            // Keep the target for a late Android bond broadcast.
+            pauseReconnects("pairing timeout; retry from the app");
+        }
+    };
+
     private final Runnable reconnectRunnable = () -> {
         if (!started || adapter == null || !adapter.isEnabled() || gatt != null || scanning
                 || reconnectPaused || connectionState == ConnectionState.BONDING) return;
@@ -304,13 +316,17 @@ public class RingHealthBackend {
             BluetoothDevice device = Build.VERSION.SDK_INT >= 33
                     ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
                     : intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-            if (device == null || !matchesTarget(device)) return;
-            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
-                worker.post(() -> resumeConnectionAttempts("R08 link active"));
-                return;
-            }
+            if (device == null) return;
             int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
-            worker.post(() -> onBondState(device, state));
+            // Connection/target state is owned by the transport worker, not the receiver thread.
+            worker.post(() -> {
+                if (!started || !matchesTarget(device)) return;
+                if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                    resumeConnectionAttempts("R08 link active");
+                } else if (device.getBondState() == state) {
+                    onBondState(device, state);
+                }
+            });
         }
     };
 
@@ -325,18 +341,22 @@ public class RingHealthBackend {
     private final ScanCallback scanCallback = new ScanCallback() {
         @Override public void onScanResult(int callbackType, ScanResult result) {
             BluetoothDevice device = result.getDevice();
-            if (!matchesTarget(device)) return;
+            String advertisedName = result.getScanRecord() == null
+                    ? null : result.getScanRecord().getDeviceName();
             worker.post(() -> {
-                if (!scanning) return;
+                if (!started || !scanning || !hasConnectPermission() || device == null) return;
+                if (!RingRegistration.matches(ringAddress, device.getAddress(),
+                        device.getName(), advertisedName)) return;
                 stopScan();
-                rememberTarget(device);
+                rememberTarget(device, advertisedName);
                 bondOrConnect(device);
             });
         }
 
         @Override public void onScanFailed(int errorCode) {
             worker.post(() -> {
-                scanning = false;
+                if (!started || !scanning) return;
+                stopScan();
                 diagnostic("scan failed code=" + errorCode);
                 scheduleReconnect("scan failed");
             });
@@ -455,6 +475,7 @@ public class RingHealthBackend {
     public void stop() {
         worker.post(() -> {
             started = false;
+            worker.removeCallbacks(bondTimeout);
             resetReconnectWindow();
             stopScan();
             if (receiverRegistered) {
@@ -676,9 +697,52 @@ public class RingHealthBackend {
 
     public void refreshData() { refreshStorage(); }
 
+    /** User-initiated initial registration; never removes an existing Android bond. */
+    public void registerRing() {
+        worker.post(() -> {
+            if (!started || adapter == null || !hasConnectPermission() || !hasScanPermission()
+                    || !adapter.isEnabled()) return;
+            if (connectionState == ConnectionState.BONDING) return;
+            if (gatt != null && !reconnectPaused) return;
+            // Old builds could save an address before Android accepted the bond.
+            // Only an explicit registration request may release such a stale target.
+            boolean clearTarget = false;
+            if (!ringAddress.isEmpty()) {
+                try {
+                    BluetoothDevice saved = adapter.getRemoteDevice(ringAddress);
+                    int state = saved.getBondState();
+                    if (state == BluetoothDevice.BOND_BONDING) {
+                        resetReconnectWindow();
+                        stopScan();
+                        rememberTarget(saved);
+                        bondOrConnect(saved);
+                        return;
+                    }
+                    clearTarget = state != BluetoothDevice.BOND_BONDED;
+                } catch (IllegalArgumentException error) {
+                    clearTarget = true;
+                }
+            }
+            if (scanning && !clearTarget) return;
+            stopScan();
+            if (clearTarget) {
+                preferences.edit().remove("ring_address").remove("ring_name").apply();
+                ringAddress = "";
+                ringName = "R08";
+                targetDevice = null;
+                bonded = false;
+            }
+            closeGatt();
+            resetReconnectWindow();
+            setState(ConnectionState.UNPAIRED, "registration requested");
+            connectIfPossible();
+        });
+    }
+
     /** Reconnects the existing process-wide transport without creating a second GATT owner. */
     public void reconnect() {
         worker.post(() -> {
+            if (connectionState == ConnectionState.BONDING) return;
             resetReconnectWindow();
             stopScan();
             if (gatt != null) {
@@ -746,6 +810,7 @@ public class RingHealthBackend {
     public void forgetDevice(Consumer<Boolean> result) {
         worker.post(() -> {
             started = false;
+            worker.removeCallbacks(bondTimeout);
             stopScan();
             if (gatt != null) {
                 try { gatt.disconnect(); } catch (RuntimeException ignored) {}
@@ -847,6 +912,7 @@ public class RingHealthBackend {
             connectIfPossible();
         } else if (state == BluetoothAdapter.STATE_TURNING_OFF
                 || state == BluetoothAdapter.STATE_OFF) {
+            worker.removeCallbacks(bondTimeout);
             stopScan();
             if (gatt != null) {
                 try { gatt.disconnect(); } catch (RuntimeException ignored) {}
@@ -879,6 +945,7 @@ public class RingHealthBackend {
                 || !hasScanPermission() || scanning) return;
         scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) {
+            scheduleReconnect("Bluetooth scanner unavailable");
             return;
         }
         beginReconnectWindow();
@@ -891,9 +958,15 @@ public class RingHealthBackend {
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
         scanning = true;
         setState(ConnectionState.SCANNING, ringAddress.isEmpty() ? "searching for R08" : "searching for saved R08");
-        scanner.startScan(null, settings, scanCallback);
-        worker.removeCallbacks(scanTimeout);
-        worker.postDelayed(scanTimeout, Math.min(SCAN_TIMEOUT_MS, remaining));
+        try {
+            scanner.startScan(null, settings, scanCallback);
+            worker.removeCallbacks(scanTimeout);
+            worker.postDelayed(scanTimeout, Math.min(SCAN_TIMEOUT_MS, remaining));
+        } catch (RuntimeException error) {
+            stopScan();
+            diagnostic("scan start failed: " + error.getClass().getSimpleName());
+            scheduleReconnect("scan start failed");
+        }
     }
 
     private void stopScan() {
@@ -906,34 +979,55 @@ public class RingHealthBackend {
 
     private void bondOrConnect(BluetoothDevice device) {
         if (adapter == null || !adapter.isEnabled() || !hasConnectPermission()) return;
-        bonded = device.getBondState() == BluetoothDevice.BOND_BONDED;
-        if (!bonded) {
-            setState(ConnectionState.BONDING, "waiting for Android bond");
-            if (!device.createBond()) {
-                diagnostic("createBond returned false");
-                startScan();
-            }
-        } else {
+        int state = device.getBondState();
+        bonded = state == BluetoothDevice.BOND_BONDED;
+        worker.removeCallbacks(bondTimeout);
+        if (bonded) {
             connectGatt(device);
+            return;
         }
+        cancelPendingReconnect();
+        setState(ConnectionState.BONDING, "waiting for Android bond");
+        try {
+            if (state == BluetoothDevice.BOND_BONDING || device.createBond()) {
+                worker.postDelayed(bondTimeout, BOND_TIMEOUT_MS);
+                return;
+            }
+            diagnostic("createBond returned false");
+        } catch (RuntimeException error) {
+            diagnostic("createBond failed: " + error.getClass().getSimpleName());
+        }
+        pauseReconnects("pairing could not start; retry from the app");
     }
 
     private void onBondState(BluetoothDevice device, int state) {
         diagnostic("bond state=" + state);
+        if (state == BluetoothDevice.BOND_BONDING) {
+            // An already active Android pairing must not trigger a second createBond().
+            if (connectionState == ConnectionState.BONDING) return;
+            stopScan();
+            cancelPendingReconnect();
+            rememberTarget(device);
+            setState(ConnectionState.BONDING, "waiting for Android bond");
+            worker.removeCallbacks(bondTimeout);
+            worker.postDelayed(bondTimeout, BOND_TIMEOUT_MS);
+            return;
+        }
+        if (state != BluetoothDevice.BOND_BONDED && state != BluetoothDevice.BOND_NONE) return;
+        worker.removeCallbacks(bondTimeout);
         bonded = state == BluetoothDevice.BOND_BONDED;
-        publishSnapshot();
         if (bonded) {
-            if (gatt != null && device.equals(targetDevice)) return;
+            if (gatt != null && device.equals(targetDevice) && !reconnectPaused) {
+                rememberTarget(device);
+                return;
+            }
             resetReconnectWindow();
             rememberTarget(device);
             connectGatt(device);
-        } else if (state == BluetoothDevice.BOND_NONE) {
-            if (reconnectPaused) {
-                closeGatt();
-                resetReconnectWindow();
-            }
-            setState(ConnectionState.UNPAIRED, "bond removed or failed");
-            startScan();
+        } else {
+            // A failed or removed bond must not start an endless pairing-dialog loop.
+            if (gatt != null) handleDisconnected("bond removed");
+            pauseReconnects("pairing cancelled or bond removed; retry from the app");
         }
     }
 
@@ -2538,6 +2632,7 @@ public class RingHealthBackend {
     }
 
     private void pauseReconnects(String reason) {
+        worker.removeCallbacks(bondTimeout);
         cancelPendingReconnect();
         cancelGattSetupTimeout();
         stopScan();
@@ -2547,9 +2642,13 @@ public class RingHealthBackend {
         notificationDescriptorsRemaining = 0;
         reconnectPaused = true;
         boolean waitingInBackground = waitForBondedRing();
-        setState(ConnectionState.WAITING_FOR_WAKE,
-                reason + "; direct retries paused after " + RECONNECT_WINDOW_MS / 1000L + "s"
-                        + (waitingInBackground ? "; waiting for ring via Android Bluetooth" : ""));
+        if (!bonded && (reason.startsWith("pairing"))) {
+            setState(ConnectionState.UNPAIRED, reason);
+        } else {
+            setState(ConnectionState.WAITING_FOR_WAKE,
+                    reason + "; direct retries paused after " + RECONNECT_WINDOW_MS / 1000L + "s"
+                            + (waitingInBackground ? "; waiting for ring via Android Bluetooth" : ""));
+        }
     }
 
     private boolean waitForBondedRing() {
@@ -2589,11 +2688,22 @@ public class RingHealthBackend {
     }
 
     private void rememberTarget(BluetoothDevice device) {
+        rememberTarget(device, null);
+    }
+
+    private void rememberTarget(BluetoothDevice device, String advertisedName) {
+        String address = device.getAddress();
+        boolean sameTarget = address.equalsIgnoreCase(ringAddress);
         targetDevice = device;
-        ringAddress = device.getAddress();
-        ringName = safeName(device);
+        ringAddress = address;
+        String name = device.getName();
+        if (name != null && !name.isBlank()) ringName = name;
+        else if (advertisedName != null && !advertisedName.isBlank()) ringName = advertisedName;
+        else if (!sameTarget) ringName = "R08";
         bonded = device.getBondState() == BluetoothDevice.BOND_BONDED;
-        preferences.edit().putString("ring_address", ringAddress).putString("ring_name", ringName).apply();
+        // Persist only a successful Android bond, not an unconfirmed scan result.
+        if (bonded) preferences.edit().putString("ring_address", ringAddress)
+                .putString("ring_name", ringName).apply();
         publishSnapshot();
     }
 
@@ -2605,8 +2715,7 @@ public class RingHealthBackend {
 
     private boolean isR08(BluetoothDevice device) {
         if (device == null || !hasConnectPermission()) return false;
-        String name = device.getName();
-        return name != null && name.toUpperCase(Locale.US).startsWith("R08");
+        return RingRegistration.isRingName(device.getName());
     }
 
     private String safeName(BluetoothDevice device) {

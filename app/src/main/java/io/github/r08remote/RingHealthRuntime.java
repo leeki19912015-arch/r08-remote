@@ -115,7 +115,10 @@ final class RingHealthRuntime {
     }
 
     private static boolean busy(RingHealthSnapshot s) {
-        return s != null && (s.activeMeasurement != null || s.syncing || s.scheduledSpotPending || s.autoMeasurementSettings.updating);
+        // Android's pairing confirmation may briefly pause the only Activity.
+        // Keep the single BLE owner alive until the bounded bond attempt completes.
+        return s != null && (s.connectionState == ConnectionState.BONDING
+                || s.activeMeasurement != null || s.syncing || s.scheduledSpotPending || s.autoMeasurementSettings.updating);
     }
 
     private static void updateMeasurementWakeLock(RingHealthSnapshot s) {
@@ -144,6 +147,11 @@ final class RingHealthRuntime {
         if (!start(context)) return;
         backend.resumeConnectionAttempts();
         backend.resumePeriodicSync();
+    }
+
+    static void registerRing(Context context) {
+        if (!start(context)) return;
+        backend.registerRing();
     }
 
     static void reconnect(Context context) {
