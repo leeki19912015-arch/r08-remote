@@ -521,26 +521,34 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(22), dp(20), dp(22), dp(14));
-        body.setBackground(round(SURFACE, 24));
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(body).create();
+        ScrollView guide = new ScrollView(this);
+        guide.setBackground(round(SURFACE, 24));
+        guide.addView(body, -1, -2);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(guide).create();
         heading(body, tr("접근성 활성화", "Enable accessibility"), 21);
-        TextView hint = text(body, tr("접근성에서 R08을 켜세요.", "Enable R08 in Accessibility."), MUTED);
+        TextView hint = text(body, tr("1. 접근성 설정을 엽니다.\n2. 설치된 앱에서 R08을 켭니다.",
+                "1. Open Accessibility settings.\n2. Enable R08 under installed apps."), MUTED);
         hint.setTextSize(14);
         guideButton(body, tr("접근성 열기", "Open accessibility"), true, () -> {
             accessibilitySetupPending = true;
-            dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
-        TextView restricted = text(body, tr("차단되면 앱 정보 → ⋮ → 제한된 설정 허용 후 다시 접근성을 열어주세요.",
-                "If blocked: App info → ⋮ → Allow restricted settings, then reopen Accessibility."), MUTED);
+        TextView restricted = text(body, tr("3. 차단되면 앱 정보 → ⋮ → 제한된 설정 허용 후 다시 접근성을 열어주세요.",
+                "3. If blocked, go to App info → ⋮ → Allow restricted settings, then reopen Accessibility."), MUTED);
         restricted.setTextSize(13);
         restricted.setPadding(0, dp(16), 0, dp(2));
         guideButton(body, tr("앱 정보", "App info"), true, () -> {
             accessibilitySetupPending = true;
-            dialog.dismiss();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + getPackageName())));
         });
+        TextView battery = text(body, tr("4. 배터리 제한 해제 (필수)", "4. Remove battery restrictions (required)"), INK);
+        battery.setPadding(0, dp(16), 0, dp(2));
+        battery.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView batteryHint = text(body, tr("화면이 꺼져도 링 입력을 받으려면 R08의 배터리 설정에서 ‘제한 없음’을 선택하세요.",
+                "For screen-off ring input, set R08 to Unrestricted in its battery settings."), MUTED);
+        batteryHint.setTextSize(13);
+        guideButton(body, tr("배터리 설정 열기", "Open battery settings"), true, this::openBatterySettings);
         guideButton(body, tr("닫기", "Close"), false, () -> {
             accessibilitySetupPending = false;
             dialog.dismiss();
@@ -551,6 +559,21 @@ public final class MainActivity extends Activity {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             int width = Math.min(dp(400), getResources().getDisplayMetrics().widthPixels - dp(32));
             dialog.getWindow().setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void openBatterySettings() {
+        try {
+            // Android app info provides the per-app Battery page on Samsung and other devices.
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", getPackageName(), null)));
+        } catch (android.content.ActivityNotFoundException first) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (android.content.ActivityNotFoundException second) {
+                android.widget.Toast.makeText(this, tr("설정 → 앱 → R08 → 배터리를 열어주세요.",
+                        "Open Settings → Apps → R08 → Battery."), android.widget.Toast.LENGTH_LONG).show();
+            }
         }
     }
 
