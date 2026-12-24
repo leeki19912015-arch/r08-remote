@@ -27,6 +27,7 @@ Install one language APK on **Android 9.0 or later**. **v0.9.9** introduces a ne
 - **Input timing**: 420/550/700 ms (default 550 ms). Tap+swipe gets an extra 150 ms, with a 75 ms tap-bounce filter. Plain swipes remain immediate. Previous 160/240/320 ms settings map to 550 ms.
 - On upgrade, old double-swipe bindings migrate to one tap + swipe; triple-swipe bindings migrate to two taps + swipe in the same direction. Existing tap and single-swipe bindings, including the triple-tap app picker, are preserved. New shortcuts otherwise start unassigned.
 - To use **GPT Live**, sign in to the official ChatGPT Android app and allow its microphone access. Tap **GPT Live** in R08 to test. Availability depends on the installed ChatGPT version.
+- To use **Claude Live**, sign in to the official Claude Android app and allow microphone access, then enable the accessibility service. It opens Claude and taps the **Voice Mode** button automatically; if the button is not found, the app opens and asks you to tap it manually.
 
 ## Troubleshooting
 
@@ -65,7 +66,7 @@ Source: [R08 Access Bridge ring-health](https://github.com/Anezium/R08-Access-Br
 
 ## AI and live translation shortcuts
 
-Assign GPT Live, Google Live Translate or Bixby Voice. Install and set up the target apps, including microphone permission. Configure translation languages in Google Translate first. Direct Translate/Bixby modes depend on app and device versions. Screen contents are not stored or transmitted. Gemini Live and Default assistant shortcuts were removed after real-device failure; existing assignments become unassigned. Regular app launching remains available.
+Assign GPT Live, Claude Live, Google Live Translate or Bixby Voice. Install and set up the target apps, including microphone permission. Configure translation languages in Google Translate first. Direct Translate/Bixby modes depend on app and device versions. Screen contents are not stored or transmitted. Gemini Live and Default assistant shortcuts were removed after real-device failure; existing assignments become unassigned. Regular app launching remains available.
 
 ### v0.9.5 Health dashboard
 

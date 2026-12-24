@@ -436,7 +436,8 @@ public final class MainActivity extends Activity {
             else service.openAppMenu();
         });
         button(quick, "GPT Live", () -> ChatGptVoice.launch(this));
-        for (String action : List.of(RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE)) {
+        for (String action : List.of(RemoteSettings.CLAUDE_LIVE, RemoteSettings.BIXBY_VOICE,
+                RemoteSettings.TRANSLATE_LIVE)) {
             button(quick, ActionLabels.label(this, action), () -> {
                 RingService service = RingService.active;
                 if (service == null) accessibilityGuide();
@@ -1060,7 +1061,7 @@ public final class MainActivity extends Activity {
                 RemoteSettings.MEDIA_PLAY_PAUSE,
                 RemoteSettings.FOCUS_PREVIOUS, RemoteSettings.FOCUS_NEXT, RemoteSettings.ACTIVATE,
                 RemoteSettings.BACK, RemoteSettings.HOME, RemoteSettings.GPT_LIVE,
-                RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE);
+                RemoteSettings.CLAUDE_LIVE, RemoteSettings.BIXBY_VOICE, RemoteSettings.TRANSLATE_LIVE);
         List<String> labels = new ArrayList<>();
         for (String action : actions) {
             labels.add(ActionLabels.label(this, action));

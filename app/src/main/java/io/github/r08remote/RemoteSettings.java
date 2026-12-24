@@ -27,6 +27,7 @@ final class RemoteSettings {
     static final String FOCUS_PREVIOUS = "focus_previous";
     static final String FOCUS_NEXT = "focus_next";
     static final String GPT_LIVE = "gpt_live";
+    static final String CLAUDE_LIVE = "claude_live";
     static final String TRANSLATE_LIVE = "translate_live";
     static final String BIXBY_VOICE = "bixby_voice";
     private static String migrate(String action) {
@@ -103,7 +104,7 @@ final class RemoteSettings {
     List<String> actions() {
         String saved = preferences.getString("actions", null);
         if (saved == null) {
-            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));
+            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE, CLAUDE_LIVE));
         }
         List<String> actions = new ArrayList<>();
         try {
@@ -113,7 +114,7 @@ final class RemoteSettings {
                 if (!NONE.equals(action) && (!GPT_LIVE.equals(action) || !actions.contains(action))) actions.add(action);
             }
         } catch (JSONException exception) {
-            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE));
+            return new ArrayList<>(Arrays.asList(HOME, BACK, GPT_LIVE, CLAUDE_LIVE));
         }
         return actions;
     }

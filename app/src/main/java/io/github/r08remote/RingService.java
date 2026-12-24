@@ -648,7 +648,8 @@ public final class RingService extends AccessibilityService {
                 if (mediaGuard != null) mediaGuard.togglePlayback();
             }
             case RemoteSettings.GPT_LIVE -> ChatGptVoice.launch(this);
-            case RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE -> liveActions.launch(action);
+            case RemoteSettings.TRANSLATE_LIVE, RemoteSettings.BIXBY_VOICE, RemoteSettings.CLAUDE_LIVE ->
+                    liveActions.launch(action);
             default -> {
                 if (action.startsWith(RemoteSettings.APP_PREFIX)) {
                     String packageName = action.substring(RemoteSettings.APP_PREFIX.length());

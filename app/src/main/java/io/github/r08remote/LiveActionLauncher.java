@@ -15,7 +15,6 @@ import java.util.function.BooleanSupplier;
 
 /** User-initiated, package-limited live-mode launch. No screen data is logged or persisted. */
 final class LiveActionLauncher {
-    private static final long TIMEOUT_MS = 5_000L;
     private static final int MAX_NODES = 250;
     private final AccessibilityService service;
     private final Handler handler;
@@ -44,6 +43,7 @@ final class LiveActionLauncher {
         LiveActionSpec.Target requested = switch (action) {
             case RemoteSettings.TRANSLATE_LIVE -> LiveActionSpec.Target.TRANSLATION;
             case RemoteSettings.BIXBY_VOICE -> LiveActionSpec.Target.BIXBY_VOICE;
+            case RemoteSettings.CLAUDE_LIVE -> LiveActionSpec.Target.CLAUDE_LIVE;
             default -> null;
         };
         if (requested == null) return;
@@ -72,7 +72,7 @@ final class LiveActionLauncher {
         }
         note(requested.name() + ": app opened; looking for live button");
         target = requested;
-        deadline = SystemClock.uptimeMillis() + TIMEOUT_MS;
+        deadline = SystemClock.uptimeMillis() + requested.timeoutMs;
         handler.postDelayed(probe, 250L);
     }
 
@@ -161,7 +161,7 @@ final class LiveActionLauncher {
         if (!node.isEditable() && (requested.matchesLabel(node.getContentDescription())
                 || requested.matchesLabel(node.getText()))) {
             // Do not click a parent container or a coordinate. Require a named clickable control.
-            if (node.isEnabled() && node.isClickable() && isButton(node)) {
+            if (node.isEnabled() && node.isClickable() && isButton(node, requested)) {
                 if (match.button == null) match.button = AccessibilityNodeInfo.obtain(node);
                 else if (!match.button.equals(node)) match.ambiguous = true;
             }
@@ -174,13 +174,17 @@ final class LiveActionLauncher {
         }
     }
 
-    private boolean isButton(AccessibilityNodeInfo node) {
+    private boolean isButton(AccessibilityNodeInfo node, LiveActionSpec.Target requested) {
         CharSequence c = node.getClassName();
         if (c == null) return false;
         String name = c.toString();
-        return name.equals("android.widget.Button") || name.equals("android.widget.ImageButton")
-                || (node.getContentDescription() != null
-                    && (name.equals("android.view.View") || name.equals("android.widget.ImageView")));
+        if (name.equals("android.widget.Button") || name.equals("android.widget.ImageButton")) return true;
+        if (requested.acceptsTextControls) {
+            return name.equals("android.widget.TextView") || name.equals("android.widget.ImageView")
+                    || name.equals("android.view.View");
+        }
+        return node.getContentDescription() != null
+                && (name.equals("android.view.View") || name.equals("android.widget.ImageView"));
     }
 
     private void note(String message) { RingInput.note("Live: " + message); }

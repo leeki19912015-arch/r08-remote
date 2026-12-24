@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
         <package android:name="com.openai.chatgpt" />
+        <package android:name="com.anthropic.claude" />
         <package android:name="com.google.android.apps.translate" />
         <package android:name="com.samsung.android.bixby.agent" />
         <intent>

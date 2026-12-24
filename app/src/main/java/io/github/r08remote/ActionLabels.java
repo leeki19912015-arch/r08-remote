@@ -18,6 +18,7 @@ final class ActionLabels {
             case RemoteSettings.FOCUS_NEXT -> Lang.text("다음 항목 선택", "Select next item");
             case RemoteSettings.BACK -> Lang.text("뒤로 가기","Back");
             case RemoteSettings.GPT_LIVE -> "GPT Live";
+            case RemoteSettings.CLAUDE_LIVE -> "Claude Live";
             case RemoteSettings.TRANSLATE_LIVE -> Lang.text("구글 실시간 번역", "Google Live Translate");
             case RemoteSettings.BIXBY_VOICE -> Lang.text("빅스비 음성 호출", "Bixby Voice");
             default -> packageLabel(context, action);
