@@ -68,7 +68,8 @@ public final class RingService extends AccessibilityService {
     private long lastAcceptedAt = -1;
     private static final int MAX_QUEUED_TOUCHES = 3;
     private final ArrayDeque<String> touches = new ArrayDeque<>();
-    private boolean touchRunning;
+    private long touchSequence, runningTouch;
+    private final Runnable touchTimeout = () -> finishTouch(runningTouch, "Gesture callback timed out");
     private final ArrayDeque<String> pendingActions = new ArrayDeque<>();
     private final Runnable dispatchActions = this::dispatchPendingActions;
     private final Runnable menuTimeout = this::closeMenu;
@@ -200,7 +201,6 @@ public final class RingService extends AccessibilityService {
             lastAcceptedFromMedia = fromMediaSession;
             lastAcceptedAt = received;
             appMenuRequested = false;
-            liveActions.cancel();
             lastAcceptedDevice = event.getDeviceId();
             lastAcceptedCode = event.getKeyCode();
             lastAcceptedDownTime = event.getDownTime();
@@ -323,7 +323,10 @@ public final class RingService extends AccessibilityService {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (wakeRequest.current(now) != 0) return;
+        if (wakeRequest.current(now) != 0) {
+            RingInput.note(Lang.text("이전 깨우기 요청 대기 중", "Waiting for previous wake request"));
+            return;
+        }
         pendingWakeAction = action;
         long id = wakeRequest.begin(now);
         RingInput.note(Lang.text("화면 꺼짐/잠금 동작: ", "Screen-off/locked action: ") + ActionLabels.label(this, action));
@@ -340,14 +343,20 @@ public final class RingService extends AccessibilityService {
 
     private void scheduleWakeCheck(long delay) {
         handler.removeCallbacks(awaitUnlock);
-        if (wakeRequest.current(SystemClock.elapsedRealtime()) != 0) {
+        if (pendingWakeAction != null) {
             handler.postDelayed(awaitUnlock, delay);
         }
     }
 
     private void checkWakeRequest() {
         long id = wakeRequest.current(SystemClock.elapsedRealtime());
-        if (id == 0) return;
+        if (id == 0) {
+            if (pendingWakeAction != null) {
+                RingInput.note(Lang.text("깨우기 요청 시간 초과", "Wake request timed out"));
+                cancelWakeMenu();
+            }
+            return;
+        }
         if (wakeWindowId != id && completeWakeRequest(id)) return;
         scheduleWakeCheck(300);
     }
@@ -357,7 +366,7 @@ public final class RingService extends AccessibilityService {
     }
 
     void wakeWindowVisible(long id) {
-        if (hasWakeRequest(id)) wakeWindowId = id;
+        if (wakeRequest.windowStarted(id, SystemClock.elapsedRealtime())) wakeWindowId = id;
     }
 
     void wakeWindowHidden(long id) {
@@ -606,6 +615,7 @@ public final class RingService extends AccessibilityService {
     void runAction(String action) {
         if (!canAct()) { toast(Lang.text("잠금을 먼저 해제하세요.","Unlock your phone first.")); return; }
         if (RemoteSettings.NONE.equals(action)) return;
+        appMenuRequested = false;
         liveActions.cancel();
         if (isTouchAction(action)) {
             queueTouch(action);
@@ -613,7 +623,9 @@ public final class RingService extends AccessibilityService {
         }
         // Execute outside the HID callback and never overlap an injected drag with a launch/menu.
         touches.clear();
-        if (pendingActions.size() >= MAX_QUEUED_TOUCHES) pendingActions.removeFirst();
+        if (pendingActions.size() >= MAX_QUEUED_TOUCHES) {
+            RingInput.note("Action queue full: " + pendingActions.removeFirst());
+        }
         pendingActions.addLast(action);
         handler.removeCallbacks(dispatchActions);
         handler.post(dispatchActions);
@@ -629,7 +641,7 @@ public final class RingService extends AccessibilityService {
             clearPendingActions();
             return;
         }
-        if (touchRunning || pendingActions.isEmpty()) return;
+        if (runningTouch != 0 || pendingActions.isEmpty()) return;
         String action = pendingActions.removeFirst();
         RingInput.note(Lang.text("동작 실행: ", "Executing action: ") + ActionLabels.label(this, action));
         executeAction(action);
@@ -676,7 +688,7 @@ public final class RingService extends AccessibilityService {
     }
 
     private void dispatchNextTouch() {
-        if (touchRunning || !pendingActions.isEmpty() || touches.isEmpty()) return;
+        if (runningTouch != 0 || !pendingActions.isEmpty() || touches.isEmpty()) return;
         if (!canAct() || MainActivity.diagnosticsActive || overlay != null) {
             touches.clear();
             return;
@@ -715,26 +727,37 @@ public final class RingService extends AccessibilityService {
         GestureDescription stroke = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, 135))
                 .build();
-        touchRunning = dispatchGesture(stroke, new GestureResultCallback() {
+        long id = ++touchSequence;
+        runningTouch = id;
+        boolean dispatched = dispatchGesture(stroke, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription completedGesture) {
-                touchRunning = false;
-                if (!pendingActions.isEmpty()) handler.post(dispatchActions);
-                else dispatchNextTouch();
+                finishTouch(id, null);
             }
 
             @Override
             public void onCancelled(GestureDescription cancelledGesture) {
-                touchRunning = false;
-                touches.clear();
-                if (!pendingActions.isEmpty()) handler.post(dispatchActions);
+                finishTouch(id, "Android cancelled gesture");
             }
         }, handler);
-        if (!touchRunning) {
+        if (dispatched) {
+            handler.postDelayed(touchTimeout, 1_000L);
+        } else {
             touches.clear();
+            finishTouch(id, "Android rejected gesture");
             toast(Lang.text("화면 조작을 위해 접근성 서비스를 껐다 켜세요.",
                     "Turn the accessibility service off and on to enable screen controls."));
         }
+    }
+
+    private void finishTouch(long id, String failure) {
+        if (id == 0 || id != runningTouch) return;
+        runningTouch = 0;
+        handler.removeCallbacks(touchTimeout);
+        if (failure != null) RingInput.note(failure);
+        if (active != this) return;
+        if (!pendingActions.isEmpty()) handler.post(dispatchActions);
+        else handler.post(this::dispatchNextTouch);
     }
 
     private void global(int action) {
@@ -778,6 +801,8 @@ public final class RingService extends AccessibilityService {
             watching = false;
         }
         if (mediaGuard != null) { mediaGuard.stop(); mediaGuard = null; }
+        handler.removeCallbacks(touchTimeout);
+        runningTouch = 0;
         cancelWakeMenu();
         resetInput();
         if (active == this) {
